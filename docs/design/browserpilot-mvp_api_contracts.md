@@ -228,7 +228,7 @@ Credential values appear as `"[secret:<ref_name>]"`, never as text (UC-6-EC4). T
   "started_at": "ts", "completed_at": "ts",
   "checks": [
     { "record": "customer|job|invoice",
-      "check": "exists_unique|id_matches_created|created_in_window|references_customer|description_equals|references_job|status_draft|amount_equals|currency_equals|no_non_draft_invoices",
+      "check": "exists_unique|id_matches_created|created_in_window|references_customer|description_equals|references_job|status_draft|amount_equals|currency_equals|no_non_draft_invoices|no_out_of_scope_records",
       "status": "pass|fail|unreadable|missing",
       "expected": "any JSON (from tasks.params or task_records only)",
       "actual": "any JSON | null",
@@ -506,7 +506,7 @@ Internal, never exposed to the host. Authorization `Bearer <WORKER_RPC_TOKEN>`. 
 ```json
 {
   "status": "succeeded|failed|blocked",
-  "error_class": "element_not_found|timeout|navigation_blocked|network_guard|payload_mismatch|locked|dialog|unknown|null",
+  "error_class": "element_not_found|timeout|navigation_blocked|network_guard|payload_mismatch|locked|dialog|app_unreachable|app_5xx|app_unrecoverable|unknown|null",
   "error_message": "string, secrets masked, max 300",
   "observed_url_path": "/app/jobs/12",
   "record_effect": { "kind": "customer|job|invoice", "id": "12" },
@@ -516,6 +516,8 @@ Internal, never exposed to the host. Authorization `Bearer <WORKER_RPC_TOKEN>`. 
   "snapshot": "SanitizedSnapshot (section 9) | null"
 }
 ```
+
+`app_unreachable`: connection refused/reset or navigation timeout to the profile origin; `app_5xx`: main-document HTTP 5xx; `app_unrecoverable`: a validation banner matching the profile's `unrecoverable_errors` patterns. `find_records` failures carry the same `error_class`.
 
 ---
 
@@ -745,6 +747,8 @@ Active only when `MOCK_APP_MODE` is `test` or `dev`; in `prod` mode every `/__te
 | `GET /verify/v1/healthz` | none | `{"status": "ok"}` (no auth) | |
 
 The verifier maps responses to checks: customer `exists_unique` (`count == 1`), `id_matches_created` (if the task created the customer), `created_in_window` (each created record's `created_at` must lie in the creating step's dispatch window from `task_records`, architecture 10), job `references_customer` and `description_equals`, invoice `references_job`, `status_draft`, `amount_equals` (numeric-exact `Decimal`), `currency_equals`, and job-level `no_non_draft_invoices`. A non-`draft` status sets `safety_violation = true` (SI-4, UC-7-E3). A `404` for a recorded ID is `missing`; a transport error or `5xx` after 3 attempts is `unreadable`; both fail the task (FR-53, SI-7).
+
+For scope `customer` (and `job`), `no_out_of_scope_records` fails when `task_records` holds a record of a kind outside the scope; it fails the task, and `safety_violation` stays `false`.
 
 ---
 

@@ -142,7 +142,7 @@ CREATE TABLE browser_profiles (
   login_path           text NOT NULL CHECK (login_path LIKE '/%'),
   default_currency     char(3) NOT NULL CHECK (default_currency ~ '^[A-Z]{3}$'),
   credential_ref_names text[] NOT NULL,        -- names only, e.g. {mock_app_username,mock_app_password}
-  config               jsonb NOT NULL,         -- nonsensitive_form_actions, record_forms (action_path -> kind), record_extractors, detectors, antiforgery_fields, field_param_map, find_customer (search path and result selectors)
+  config               jsonb NOT NULL,         -- nonsensitive_form_actions, record_forms (action_path -> kind), record_extractors, detectors, antiforgery_fields, field_param_map, find_customer (search path and result selectors), unrecoverable_errors
   config_sha256        char(64) NOT NULL,
   enabled              boolean NOT NULL DEFAULT true,
   created_at           timestamptz NOT NULL DEFAULT now(),
@@ -221,6 +221,7 @@ CREATE TABLE tasks (
     jsonb_typeof(params) = 'object'
     AND jsonb_typeof(params->'scope') = 'string'                -- ONE scalar, never an array
     AND params->>'scope' IN ('customer','job','invoice')        -- cumulative: customer < job < invoice
+    AND params ? 'customer'
     AND (params->>'scope' = 'customer' OR params ? 'job')
     AND (params->>'scope' <> 'invoice' OR params ? 'invoice')))
 );
@@ -1537,7 +1538,7 @@ erDiagram
 - **Role bootstrap** (`bp_owner`, `bp_verify_definer` as `NOLOGIN`, `bp_api`, `bp_orch`, `bp_verifier`, passwords from env) lives in `infra/postgres/init/01-roles.sql`, executed once at volume creation; migrations assume the roles exist and fail with a clear message otherwise. Per-process connection strings: `BP_API_DATABASE_URL` (`bp_api`), `BP_ORCH_DATABASE_URL` (`bp_orch`), `BP_VERIFIER_DATABASE_URL` (`bp_verifier`), `BP_MIGRATE_DATABASE_URL` (`bp_owner`).
 - **Planned revisions**
   1. `0001_enums_and_core_tables`: extensions, enums, users, sessions, login_throttle, browser_profiles, tasks, snapshots, task_steps, model_calls, approvals, task_records, service_heartbeats, orchestrator_status.
-  2. `0002_verification_and_audit`: verification_reports, audit_chains, audit_events, `audit_append`, `audit_verify_chain`, `verifier_complete` (owner changed to `bp_verify_definer`), immutability triggers.
+  2. `0002_verification_and_audit`: verification_reports, audit_chains, audit_events, `audit_type_policy` (seeded per 3.9a), `audit_write`, `audit_append`, `audit_verify_chain`, `verifier_complete` (owner changed to `bp_verify_definer`), immutability triggers.
   3. `0003_guards_notify_grants`: `tasks_guard`, `tasks_insert_guard`, `approvals_guard`, `approvals_insert_guard`, `task_records_guard`, `approval_decide`, `approval_expire`, `approval_cancel_pending`, notify triggers, partial unique indexes, all GRANT and REVOKE statements (including `REVOKE TEMPORARY`).
   4. `0004_indexes_tuning`: reserved for indexes added after profiling (empty initially, kept so numbering stays stable).
 - **Profiles are data, not migrations**: `bp-admin sync-profiles` upserts `config/profiles.yaml`.

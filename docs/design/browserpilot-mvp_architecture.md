@@ -232,7 +232,7 @@ browserpilot/
 | C3 provider call site | **The whole `browserpilot.providers` package** (not just `registry`) may be imported only by `browserpilot.orchestrator.llm.gateway` (and tests). The external packages `anthropic` and `openai` may be imported only inside `browserpilot.providers.anthropic_adapter` and `browserpilot.providers.openai_compat_adapter` (`include_external_packages = true` in the import-linter config). Only `context_builder` may construct `SanitizedContext`: its `__init__` requires a module-private capability token, and a unit test asserts that constructing it anywhere else raises. | NFR-2: one path to the model, enforced by the import graph and at runtime. |
 | C4 worker secrets | `browserpilot.worker.settings` may be imported only by `browserpilot.worker.main` (the composition root) and `browserpilot.worker.secrets`; `browserpilot.worker.secrets` may be imported only by `browserpilot.worker.main`. The `SecretStore` instance is created there and handed to `executor` and `sanitizer.mask` by dependency injection (a `Protocol`, no import). All secret settings fields are `pydantic.SecretStr`, and only `worker.secrets` reads credential fields (`get_secret_value()`). | Credentials stay inside the worker's execution and masking code, and a stray import of the settings object cannot expose them. |
 | C5 worker isolation | `browserpilot.worker` MUST NOT import `db`, `orchestrator`, `providers`, `verifier`, `api`. | Worker has no DB or model access. |
-| C6 verifier isolation | `browserpilot.verifier` MUST NOT import `worker`, `providers`, `orchestrator`, `api`. Only `verifier.client` reads `VerifierSettings.verification_api_key`. | SI-8. |
+| C6 verifier isolation | `browserpilot.verifier` MUST NOT import `worker`, `providers`, `orchestrator`, `api`. Only `verifier.client` reads `VerifierSettings.api_key` (env `BP_VERIFIER_API_KEY`). | SI-8. |
 | C7 orchestrator to worker | `orchestrator` may import `worker` only via `contracts.worker_rpc`; never `worker.*`. | The worker is a network service. |
 | C8 API isolation | `browserpilot.api` MUST NOT import `worker`, `providers`, `verifier`, `orchestrator`. (It uses `observability.redaction` for log redaction; `orchestrator.llm.redactor` is private to the orchestrator.) | The API cannot call a model or touch a browser, and shares no code path with the orchestrator. |
 | C9 audit write path | Only `browserpilot.db.audit` may execute `audit_append`, whose database-side allowlist (event type to caller role, actor and `actor_user_id` rules; DB 3.9a, T-45) refuses forged `approval.*` decision events and `verification.completed`, which only the definer functions write. No module issues INSERT/UPDATE/DELETE on `audit_events`. A lint test greps SQLAlchemy models for an `AuditEvent` write. | FR-34, SI-10. |
@@ -303,7 +303,7 @@ Rules that follow from the table:
 |-------|---------|-----------|--------------|
 | `max_steps` | 40 | Before each model call: count of `task_steps` rows (every proposal counts, including rejected ones). `finish` as step 40 is allowed; a 41st proposal is not requested. | `STEP_LIMIT_EXCEEDED` |
 | `max_wall_clock_seconds` | 600 | Before each model call and each worker call: `now - started_at - approval_wait_seconds`. | `TIME_LIMIT_EXCEEDED` |
-| `max_consecutive_failures` | 3 | After each step: validation failure (including a policy rejection), execution failure, or an `unparseable` model response (no structured action with a `length`/other stop, or an explicit refusal; 9.1) increments; a failed `find_customer` RPC also increments (5.2a); any `succeeded` step resets. Session-expiry handling and `read_snapshot` successes do not increment. | `CONSECUTIVE_FAILURES_EXCEEDED` (but see the precedence table, 11.1) |
+| `max_consecutive_failures` | 3 | After each step: validation failure (including a policy rejection), execution failure, or an `unparseable` model response (no structured action with a `length`/other stop, or an explicit refusal; 9.1) increments; a failed `find_customer` RPC also increments (5.2a); any `succeeded` step resets. Session-expiry handling and `read_snapshot` successes do not increment. The limit is checked only at the top of the loop, at the same evaluation point as `max_steps` and wall clock (11.1). | `CONSECUTIVE_FAILURES_EXCEEDED` (but see the precedence table, 11.1) |
 | `approval_timeout_seconds` | 1800 | Per approval: `expires_at = requested_at + timeout`, DB clock. | `APPROVAL_EXPIRED` |
 | `max_agent_requested_approvals` | 3 | Per task, `request_approval` actions beyond this are invalid. | validation error |
 
@@ -438,7 +438,7 @@ All of these are legal `PENDING -> FAILED` edges and happen before any browser a
 | `POST /v1/contexts/{task_id}/keepalive` | none | 204 | Resets the idle reaper (sent every 60 s while awaiting approval). `unknown context` here means the context is lost: the task fails `WORKER_INTERRUPTED` (11.3). |
 | `POST /v1/contexts/{task_id}/snapshot` | `{}` | `SanitizedSnapshot` | Read only. |
 | `POST /v1/contexts/{task_id}/describe_submit` | `{ref}` | `{form_id, target, fields[]}` | Built from the browser's actual `FormData` for the form the click will submit, **including hidden inputs**; profile-declared anti-forgery fields are returned as `{name, present: true}` with no value; secrets masked. |
-| `POST /v1/contexts/{task_id}/find_records` | `{kind: "customer", name_normalized, email?}` | `{count, matches: [{id, name, email?}]}` | The deterministic `find_customer` pre-step (5.2a). Read only; FR-54 normalisation applied in the worker with the shared `domain` code. |
+| `POST /v1/contexts/{task_id}/find_records` | `{kind: "customer", name_normalized, email?}` | `{count, matches: [{id, name, email?}]} \| {error_class, error_message}` | The deterministic `find_customer` pre-step (5.2a). Read only; FR-54 normalisation applied in the worker with the shared `domain` code. |
 | `POST /v1/contexts/{task_id}/execute` | `{step_id, action, expected_form_hash?}` | `ExecutionResult` | `expected_form_hash` is present only for sensitive clicks. |
 
 There is no `replay` RPC: nothing is replayed (D10). A `reconcile` RPC is deferred post-MVP (11.4).
@@ -644,7 +644,7 @@ Every call stores `model_calls`: provider, requested model, response model and v
 ## 10. Independent Verifier
 
 - Separate process and container. Settings: `BP_VERIFIER_DATABASE_URL` (role `bp_verifier`), `BP_VERIFIER_MOCK_VERIFY_URL`, `BP_VERIFIER_API_KEY`. No browser, no worker token, no provider key, no UI credentials. The compose file puts it on `control` and `verify_net` only.
-- Trigger: poll `tasks WHERE status = 'VERIFYING' AND NOT EXISTS (report)` with `FOR UPDATE SKIP LOCKED` (verify lease columns) plus a `NOTIFY task_verifying` hint. A crash mid-verification is safe: the work is read-only and idempotent; the report is written once (unique `task_id`), so a re-run produces one report (UC-12-EC2, UC-7-EC4).
+- Trigger: poll `tasks WHERE status = 'VERIFYING'` with `FOR UPDATE SKIP LOCKED` (no report check: `verifier_complete` inserts the report and leaves `VERIFYING` in one transaction, so a `VERIFYING` task never has a report; `bp_verifier` has no grant on `verification_reports`) (verify lease columns) plus a `NOTIFY task_verifying` hint. A crash mid-verification is safe: the work is read-only and idempotent; the report is written once (unique `task_id`), so a re-run produces one report (UC-12-EC2, UC-7-EC4).
 - Heartbeat (R4): every 10 s the verifier upserts its `service_heartbeats` row; `GET /ready` reports `verifier` as failing when it is older than 30 s, a heartbeat is stale when `now - beat_at` is **strictly greater than** 30 s. The orchestrator janitor marks a task stuck in `VERIFYING` longer than `BP_ORCH_VERIFY_OVERDUE_SECONDS` (strictly greater than, measured from `verifying_started_at`) by setting `verification_overdue_at` once, with one audit event; the API exposes `verification_overdue: bool` (true only while `VERIFYING`). This is separate from `needs_operator_review`. The task is never auto-passed or auto-failed by that marker. The orchestrator publishes its own status in a separate `orchestrator_status` table so `bp_orch` cannot forge the verifier's heartbeat.
 - Inputs: `tasks.params` (expected values, including `scope`) and `task_records` (IDs of records the task created: `kind`, `record_id`, `dispatched_at`, `observed_at`, written by the orchestrator from the worker's `record_effect` in the same transaction as the executed, audited create step; insert-only, frozen once `tasks.verifying_started_at IS NOT NULL`). Never `tasks.created_records`, `tasks.summary_display`, the `finish` summary, step `rationale`, or any model output (FR-26, SI-12, SI-13). The verifier DB role has column-level SELECT on `tasks` that excludes those columns.
 - Checks by scope (FR-25):
@@ -671,7 +671,7 @@ Every call stores `model_calls`: provider, requested model, response model and v
 | MFA, CAPTCHA, access denied, second expiry | Context locked, task fails, no model call | `HUMAN_INTERVENTION_REQUIRED` |
 | Rejected password | Task fails, no retry | `LOGIN_FAILED` |
 | Provider failure after retries or 401/403 | Task fails, no step (also the extraction path, 5.3) | `MODEL_PROVIDER_ERROR` |
-| Mock app unreachable, 5xx, or unrecoverable validation error not fixable by the agent (including a duplicate-email rejection classified by the profile) | Task fails on a classified unrecoverable error, or when the failing step that reaches the counter limit was a mock-app error | `MOCK_APP_ERROR` |
+| Mock app unreachable, 5xx, or unrecoverable validation error not fixable by the agent (including a duplicate-email rejection classified by the profile) | Task fails at once on `app_unrecoverable`; otherwise when the consecutive-failure limit is reached and every counted failure was `app_unreachable` or `app_5xx` | `MOCK_APP_ERROR` |
 | Postgres or browser-worker RPC (not `unknown context`) unreachable beyond bounded retry (non-sensitive call) | Task fails if state can be written, otherwise nothing executes | `INFRASTRUCTURE_UNAVAILABLE` |
 | Run lease lost, browser context lost (including a keep-alive `unknown context`), or **RPC timeout or transport error on a sensitive execute (unknown outcome)** | Task fails, `needs_operator_review = true` always, pending approval `cancelled`, dispatched sensitive step `outcome_unknown`, never retried (11.3) | `WORKER_INTERRUPTED` |
 | Pre-execution audit write fails | Dispatch tx rolls back, action not executed | `AUDIT_WRITE_FAILED` |
@@ -698,11 +698,11 @@ Every call stores `model_calls`: provider, requested model, response model and v
 | 8 | `INFRASTRUCTURE_UNAVAILABLE` | Postgres or browser-worker RPC unreachable beyond bounded retry on a non-sensitive call, browser-context creation timeout, or intake attempts exhausted with no recorded error |
 | 9 | `TIME_LIMIT_EXCEEDED` | wall clock (minus approval wait) exhausted at a limit check |
 | 10 | `STEP_LIMIT_EXCEEDED` | a further proposal would exceed `max_steps` |
-| 11 | `MOCK_APP_ERROR` | the step that would reach the failure counter limit (or any classified unrecoverable step) was a mock-app error (mock app unreachable, 5xx, or a profile-classified unrecoverable validation error), so the more specific root cause wins over rank 12 |
+| 11 | `MOCK_APP_ERROR` | every failure counted in the current consecutive-failure run (steps and failed `find_records` RPCs) has `error_class` `app_unreachable` or `app_5xx`, or any step returns `error_class = app_unrecoverable` (the task fails on that step) |
 | 12 | `CONSECUTIVE_FAILURES_EXCEEDED` | `max_consecutive_failures` reached by other step failures |
 | 13 | `PLAN_EXHAUSTED` | `end_turn` with no structured action |
 
-Limits (ranks 9 and 10) are evaluated at the top of the loop, before the model is called, so in practice they pre-empt ranks 11 to 13 for the same iteration (9 over 10, 10 over 12). The event-bound codes can coincide with a ranked condition only when it holds at the same evaluation point (for example a detector flag on the same result as an accepted `finish`); then the ranked code wins.
+Ranks 9 to 12 are evaluated together at one point: the top of the loop before the model call (wall clock also before each worker call). Ranks 1 to 8 fail the task where they are detected. An accepted `finish` ends the loop before that evaluation, so `finish` as step 40 is never pre-empted by `STEP_LIMIT_EXCEEDED`. The event-bound codes can coincide with a ranked condition only when it holds at the same evaluation point (for example a failed audit write on the transaction that records an accepted `finish`); then the ranked code wins.
 
 `failure_reason` is set exactly once, with a human-readable `failure_detail` (no secrets) for the UI (US-11). Any exception not mapped above is logged with the correlation id and fails the task `MOCK_APP_ERROR` if it came from the page flow, otherwise `INFRASTRUCTURE_UNAVAILABLE`; an unmapped code is never emitted.
 
@@ -1000,7 +1000,7 @@ sequenceDiagram
   participant MV as mock-verify
   participant MDB as mock-db
 
-  VE->>DB: claim VERIFYING task, SKIP LOCKED, no report yet
+  VE->>DB: claim VERIFYING task, SKIP LOCKED
   VE->>DB: read params and task_records only
   VE->>MV: GET customers by normalized name and email
   MV->>MDB: SELECT through read-only role

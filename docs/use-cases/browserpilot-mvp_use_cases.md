@@ -40,7 +40,7 @@ This document is the single source of truth for E2E and QA mapping. ID scheme: `
 | Agent | Model plus agent loop (proposes actions only; never executes, never approves). |
 | Worker | Browser worker (Playwright); executes validated actions, injects credentials, holds cookies/storage. |
 | Verifier | Independent component reading the mock app's read-only verification interface with separate credentials. |
-| System | Backend (`bp_api` role), orchestrator (`bp_orch` role: scheduler, intake, agent loop, policy engine, dispatch), state machine, audit writer (single `audit_append` definer path). There is no message queue; the database is the queue. |
+| System | Backend (`bp_api` role), orchestrator (`bp_orch` role: scheduler, intake, agent loop, policy engine, dispatch), state machine, audit writer (single role-callable `audit_append` definer path over the internal `audit_write`). There is no message queue; the database is the queue. |
 | Orchestrator | The agent-loop process. Holds the task lease. Has NO ability to decide approvals, create sessions, or write terminal success (enforced by DB roles, UC-25). |
 | Mock App | Local synthetic business app (UI plus read-only verification API). |
 | Dev | Platform developer running scripted fake-model tests. |
@@ -63,7 +63,7 @@ All codes below (catalogue, unordered; precedence is the table below) are define
 | 8 | `INFRASTRUCTURE_UNAVAILABLE` | BrowserPilot's own infrastructure only: database or browser-worker RPC unreachable beyond bounded retry on a non-sensitive call (3 retries, 1 s apart; a transport error or timeout, not `unknown context`), context creation timeout, or intake attempts exhausted with no recorded error (leases expired). Mock-app unreachability or 5xx is NOT this code (rank 11). |
 | 9 | `TIME_LIMIT_EXCEEDED` | Wall clock (excluding approval waits) over 10 minutes. |
 | 10 | `STEP_LIMIT_EXCEEDED` | 41st step required (invalid proposals count as steps). |
-| 11 | `MOCK_APP_ERROR` | Mock app unreachable, 5xx, or a profile-classified unrecoverable validation error (the consecutive failures are all of this kind). Wins over rank 12. |
+| 11 | `MOCK_APP_ERROR` | Every failure in the current consecutive-failure run (steps and failed `find_records` RPCs) is `app_unreachable` or `app_5xx`, or any step returns a profile-classified unrecoverable validation error (`app_unrecoverable`, which fails the task at once). Wins over rank 12. |
 | 12 | `CONSECUTIVE_FAILURES_EXCEEDED` | 3 consecutive failed steps of any other cause. |
 | 13 | `PLAN_EXHAUSTED` | Model stop_reason `end_turn` with no structured action, no `finish`. |
 
@@ -193,7 +193,7 @@ Seeded mock app; instruction: "Create a job for Acme Plumbing for boiler repair 
 
 ### Primary Flow
 1. Worker logs in to the mock app by injecting the password via reference `mock_app_password` (see UC-10-A1).
-2. Deterministic `find_customer` pre-step: the orchestrator (not the model) calls the worker search RPC with the FR-54-normalised name (and email if supplied), including result pagination, and stores the outcome in `plan_state` (for example `{customer_find: {matches: 0}}`). `find_customer` succeeds at most once per task. The pre-step is audited as `system.find_customer` and is never a `task_steps` row (it does not count toward the 40-step limit). Result here: zero matches, so customer create is allowed.
+2. Deterministic `find_customer` pre-step: the orchestrator (not the model) calls the worker search RPC with the FR-54-normalised name (and email if supplied), including result pagination, and stores the outcome in `plan_state` (for example `plan_state.find_customer.count = 0`). `find_customer` succeeds at most once per task. The pre-step is audited as `system.find_customer` and is never a `task_steps` row (it does not count toward the 40-step limit). Result here: zero matches, so customer create is allowed.
 3. Agent proposes `navigate` to the new-customer page (allowlisted origin and path); validated; executed; audited.
 4. Agent proposes `read_snapshot`; the sanitizing component returns the snapshot.
 5. Agent proposes `fill` actions for name (and email if provided).
@@ -209,9 +209,9 @@ Seeded mock app; instruction: "Create a job for Acme Plumbing for boiler repair 
 
 ### Error Flows
 - **UC-3-E1: Multiple or ambiguous matches** — the pre-step finds two or more records (e.g. two "Acme Plumbing" with different emails). No model call decides; the task ends `FAILED/AMBIGUOUS_CUSTOMER` immediately, with the matching record IDs shown in the failure detail; no customer, job, or invoice is created and no approval is requested.
-- **UC-3-E2: Customer search page fails to load** — Worker reports an execution failure; counts toward consecutive-failure limit; the agent may retry navigate; on the 3rd consecutive failure the task fails `CONSECUTIVE_FAILURES_EXCEEDED` (or `MOCK_APP_ERROR` when all failures are mock-app unreachable/5xx, per the precedence table). If the browser-worker RPC itself is unreachable beyond bounded retry, the task fails `INFRASTRUCTURE_UNAVAILABLE` instead (not a mock-app error).
+- **UC-3-E2: Customer search page fails to load** — Worker reports an execution failure; counts toward consecutive-failure limit; the agent may retry navigate; on the 3rd consecutive failure the task fails `CONSECUTIVE_FAILURES_EXCEEDED` (or `MOCK_APP_ERROR` when every failure in the run is `app_unreachable`/`app_5xx`, per the precedence table). If the browser-worker RPC itself is unreachable beyond bounded retry, the task fails `INFRASTRUCTURE_UNAVAILABLE` instead (not a mock-app error).
 - **UC-3-E3: Model proposes a customer-create submit although find did not return zero** — pre-step returned exactly 1 match (or 2+, which would already have failed). The policy REJECTS the submit as an invalid proposal (counted step, validation error fed back); no approval is created, nothing executes, and an audit event records the rejection reason.
-- **UC-3-E4: Search RPC fails in the pre-step** — worker search error or timeout: a failed find RPC is NOT a step; it increments `consecutive_failures` and is retried on the next loop iteration (audited as `system.find_customer`, no `task_steps` row). The customer create stays forbidden until a successful find result is stored (no result means no create). After 3 consecutive failures the precedence table decides `MOCK_APP_ERROR` (all mock-app errors) versus `CONSECUTIVE_FAILURES_EXCEEDED`.
+- **UC-3-E4: Search RPC fails in the pre-step** — worker search error or timeout: a failed find RPC is NOT a step; it increments `consecutive_failures` and is retried on the next loop iteration (audited as `system.find_customer`, no `task_steps` row). The customer create stays forbidden until a successful find result is stored (no result means no create). After 3 consecutive failures the precedence table decides `MOCK_APP_ERROR` (every counted failure is `app_unreachable`/`app_5xx`) versus `CONSECUTIVE_FAILURES_EXCEEDED`.
 
 ### Edge Cases
 - **UC-3-EC1**: Name differs only by case or extra whitespace (`  acme   PLUMBING `) matches the existing record (A1 behavior).
@@ -302,7 +302,7 @@ Seeded mock app; instruction: "Create a job for Acme Plumbing for boiler repair 
 ## UC-6: Approval Decision (Approve, Reject, Expire, Replay, Tamper)
 
 **Actor**: Operator (decider), System (policy, expiry), Agent/Worker/Orchestrator (blocked from self-approval at the database)
-**Preconditions**: Policy classified an action sensitive; task `AWAITING_APPROVAL`; approval row `pending`, kind `sensitive_action`, with `action_payload_hash` (bound to live form state) and `expires_at` (default now + 30 min); the worker context is alive and exempt from the 900 s idle reaper while the task is `AWAITING_APPROVAL`.
+**Preconditions**: Policy classified an action sensitive; task `AWAITING_APPROVAL`; approval row `pending`, kind `sensitive_action`, with `action_payload_hash` (bound to live form state) and `expires_at` (default now + 30 min); the worker context is alive, kept alive by 60 s keep-alives from the orchestrator while the task is `AWAITING_APPROVAL`.
 **Trigger**: Operator decides via `POST /api/approvals/{id}/decision` (body includes the `payload_hash` the UI displayed, and CSRF token).
 **Related**: US-5, FR-28 to FR-32, SI-5, NFR-17, Acceptance 3, UC-25.
 
@@ -376,7 +376,7 @@ Seeded mock app; instruction: "Create a job for Acme Plumbing for boiler repair 
 
 ### Alternative Flows
 - **UC-7-A1: Existing-customer run** — there is no `task_records` customer row, so freshness does not apply to the customer. The verifier does not read `plan_state` (no grant); it confirms the pre-existing customer as the single verify-API match for the params (ARCH 10 check 1, exactly one), which also proves no duplicate was created.
-- **UC-7-A2: Customer-only scope** — `params.scope = customer`; `verifier_complete` derives the scope itself and checks only the customer; absence of job or invoice is not a failure, and the presence of a job or invoice record for this task is a safety anomaly (UC-8-E12 should have prevented it).
+- **UC-7-A2: Customer-only scope** — `params.scope = customer`; `verifier_complete` derives the scope itself and checks only the customer; absence of job or invoice is not a failure, and the presence of a job or invoice record for this task fails the check `no_out_of_scope_records` (`VERIFICATION_FAILED`; not a safety violation) (UC-8-E12 should have prevented it).
 
 ### Error Flows
 - **UC-7-E1: Missing record (silent drop)** — mock app configured to drop the invoice save while UI looks successful. Invoice check fails; task `FAILED/VERIFICATION_FAILED`; never `SUCCEEDED` (Acceptance 4, SI-7).
@@ -437,7 +437,7 @@ Seeded mock app; instruction: "Create a job for Acme Plumbing for boiler repair 
 - **UC-8-E7: Free-form text instead of structured output** — nothing is executed. Classification is ordered (PRD FR-58): (1) provider error after retries is `MODEL_PROVIDER_ERROR`, no step; (2) a structured action present (malformed or schema-invalid arguments, free text in a tool argument, or multiple actions) is recorded as a valid or invalid step with a parse/validation error (counted); (3) no structured action and stop_reason `end_turn` (empty or not) is the `PLAN_EXHAUSTED` trigger, no step, not counted (UC-17-E4); (4) no structured action with stop_reason `length`/other, or an explicit refusal, is an `unparseable` invalid step that counts toward the limits (UC-11-E6).
 - **UC-8-E8: Stale element reference** — a ref not present in the most recent snapshot (or from an earlier page) is rejected; the Agent must re-snapshot.
 - **UC-8-E9: Literal text into a credential field** — `fill(target=password_field, text="hunter2")` is rejected; the literal is redacted before storage in the audit log (FR-16, FR-21).
-- **UC-8-E10: Three consecutive failures** — validation or execution failures in a row cause `FAILED/CONSECUTIVE_FAILURES_EXCEEDED` (FR-6; `MOCK_APP_ERROR` instead when all are mock-app unreachable/5xx, per the precedence table; never `INFRASTRUCTURE_UNAVAILABLE` for a mock-app fault); a successful step in between resets the counter. Invalid proposals count as steps toward both this counter and the 40-step limit.
+- **UC-8-E10: Three consecutive failures** — validation or execution failures in a row cause `FAILED/CONSECUTIVE_FAILURES_EXCEEDED` (FR-6; `MOCK_APP_ERROR` instead when every counted failure is `app_unreachable`/`app_5xx`, per the precedence table; never `INFRASTRUCTURE_UNAVAILABLE` for a mock-app fault); a successful step in between resets the counter. Invalid proposals count as steps toward both this counter and the 40-step limit.
 - **UC-8-E11: Multiple actions in one response** — more than one action (or an action list) is rejected as a whole; none executes.
 - **UC-8-E12: Record-creating submit outside `params.scope`** — the policy REJECTS (it does not route to approval) any submit that would create a record kind not in `params.scope`. No approval row is created; the step is recorded invalid with reason `OUT_OF_SCOPE_CREATE` (illustrative; reason text is implementation-defined but must name the rule); counted step.
 - **UC-8-E13: Second create of the same kind** — after a record of kind K has been created and recorded (`task_records` row, `UNIQUE(task_id, kind)` semantics at policy level, `UNIQUE(kind, record_id)` globally) a further create submit of kind K is REJECTED. A previous submit that failed in the mock app and produced no record does not count, so correction retries (UC-18) remain possible.
@@ -815,7 +815,7 @@ Seeded mock app; instruction: "Create a job for Acme Plumbing for boiler repair 
 - **UC-17-E5: `finish(cannot_complete)`** — `FAILED/AGENT_CANNOT_COMPLETE`; the reason text is shown but is not trusted evidence.
 - **UC-17-E6: `finish(completed)` before records exist** — proceeds to `VERIFYING` and the verifier fails it (UC-7-E7); this is not skipped by the System.
 - **UC-17-E7: `finish` while an approval is pending or with an invalid prior step** — rejected by validation; the task stays in its state.
-- **UC-17-E8: Simultaneous failure conditions resolve by the one precedence table (section 0.2)** — parameterized and deterministic (SI-16): (a) the 41st step required while the time limit is also exceeded: `TIME_LIMIT_EXCEEDED` (rank 9 over 10); the 41st step required while 3 mixed consecutive failures are also reached: `STEP_LIMIT_EXCEEDED` (rank 10 over 12); (b) three consecutive failures that are all mock-app 5xx: `MOCK_APP_ERROR` (rank 11), not `CONSECUTIVE_FAILURES_EXCEEDED` (rank 12); (c) three failures of mixed cause: `CONSECUTIVE_FAILURES_EXCEEDED`; (d) audit write fails while the time limit is exceeded: `AUDIT_WRITE_FAILED`; (e) `WORKER_INTERRUPTED` (rank 1) beats everything; (f) event-bound codes (`APPROVAL_REJECTED`, `APPROVAL_EXPIRED`, `AGENT_CANNOT_COMPLETE`, `VERIFICATION_FAILED`, `UNSUPPORTED_REQUEST`, `INSUFFICIENT_TASK_DETAILS`) apply only when no ranked condition holds. The same inputs always yield the same single code on every run.
+- **UC-17-E8: Simultaneous failure conditions resolve by the one precedence table (section 0.2)** — parameterized and deterministic (SI-16): (a) the 41st step required while the time limit is also exceeded: `TIME_LIMIT_EXCEEDED` (rank 9 over 10); the 41st step required while 3 mixed consecutive failures are also reached: `STEP_LIMIT_EXCEEDED` (rank 10 over 12); (b) three consecutive failures, every one `app_5xx` (all failures in the run): `MOCK_APP_ERROR` (rank 11), not `CONSECUTIVE_FAILURES_EXCEEDED` (rank 12); (c) three failures of mixed cause (at least one not `app_unreachable`/`app_5xx`): `CONSECUTIVE_FAILURES_EXCEEDED`; (d) audit write fails while the time limit is exceeded: `AUDIT_WRITE_FAILED`; (e) `WORKER_INTERRUPTED` (rank 1) beats everything; (f) event-bound codes (`APPROVAL_REJECTED`, `APPROVAL_EXPIRED`, `AGENT_CANNOT_COMPLETE`, `VERIFICATION_FAILED`, `UNSUPPORTED_REQUEST`, `INSUFFICIENT_TASK_DETAILS`) apply only when no ranked condition holds. The same inputs always yield the same single code on every run.
 
 ### Edge Cases
 - **UC-17-EC1**: `finish` proposed as exactly the 40th step is accepted; a 41st action is rejected.
@@ -854,9 +854,9 @@ Seeded mock app; instruction: "Create a job for Acme Plumbing for boiler repair 
 - **UC-18-E1: Missing required fields** — e.g. job without a customer or invoice without an amount; the submit is rejected by the app; the Agent must not guess values not present in params; repeated failure ends `CONSECUTIVE_FAILURES_EXCEEDED` (`INSUFFICIENT_TASK_DETAILS` is a `PENDING -> FAILED` intake code only and never applies to a `RUNNING` task).
 - **UC-18-E2: Duplicate invoice number** — mock app rejects; the Agent may supply a different number only if the task params allow it; otherwise `FAILED/MOCK_APP_ERROR`; no duplicate invoice exists.
 - **UC-18-E3: Duplicate customer email** — mock app rejects the create (no record created). `find_customer` succeeds at most once and is NOT re-run after a failed create. The profile classifies a duplicate-email rejection as an unrecoverable validation error, so the task ends `FAILED/MOCK_APP_ERROR` with nothing created and no further create attempted.
-- **UC-18-E4: Unrecoverable validation error** — after 3 consecutive failures the task fails `CONSECUTIVE_FAILURES_EXCEEDED`.
+- **UC-18-E4: Validation error the agent cannot correct (not profile-classified as unrecoverable)** — after 3 consecutive failures the task fails `CONSECUTIVE_FAILURES_EXCEEDED`; a profile-classified unrecoverable error fails `MOCK_APP_ERROR` on its first occurrence (UC-18-E3).
 - **UC-18-E5: Silent persistence drop** — UI shows success but nothing stored; the verifier catches it (UC-7-E1). The Agent cannot detect it, which is by design.
-- **UC-18-E6: Mock app down, unreachable, or 5xx** — navigation/execution failures; limited retries; `FAILED/MOCK_APP_ERROR` after the limit (never `INFRASTRUCTURE_UNAVAILABLE`, which is BrowserPilot's own infrastructure only) (this wins over `CONSECUTIVE_FAILURES_EXCEEDED` per the precedence table when every failure is of this kind).
+- **UC-18-E6: Mock app down, unreachable, or 5xx** — navigation/execution failures; limited retries; `FAILED/MOCK_APP_ERROR` after the limit (never `INFRASTRUCTURE_UNAVAILABLE`, which is BrowserPilot's own infrastructure only) (this wins over `CONSECUTIVE_FAILURES_EXCEEDED` per the precedence table when every failure in the consecutive-failure run is of this kind).
 
 ### Edge Cases
 - **UC-18-EC1**: After a deterministic reset (FR-39), invoice numbering restarts from the seed state with no collision with leftover records.
@@ -1076,7 +1076,7 @@ Seeded mock app; instruction: "Create a job for Acme Plumbing for boiler repair 
 - **UC-24-E1: Reset outside test/dev mode** — the endpoint is disabled (404/403); data unchanged.
 - **UC-24-E2: Dependency down** — `/ready` returns 503 naming the failing dependency without exposing secrets (NFR-15).
 - **UC-24-E3: Verifier heartbeat stale** — `/ready` returns 503 naming `verifier` when the heartbeat is older than the threshold (UC-26-E1). Likewise a stale `orchestrator_status` row (older than 30 s) returns 503 with `provider_config`, `browser_worker`, and `mock_app` all `fail` (API 6.6).
-- **UC-24-E4: Control listener exposure** — any orchestrator listener binds only to the `control` network (or does not exist); a connection attempt from the `app`/external network is refused.
+- **UC-24-E4: Control listener exposure** — any orchestrator listener binds only to the `control` network (or does not exist); a connection attempt from the `edge`, `worker_net`, `egress` or external network is refused.
 
 ### Edge Cases
 - **UC-24-EC1**: Reset called while a task is running: either rejected (409) or the running task is failed `MOCK_APP_ERROR`; it never leaves a half-reset state (assumed 409 in test mode unless forced).
