@@ -1,0 +1,418 @@
+# Product Requirements Document
+
+## Version History
+
+| Version | Date       | Changes |
+|---------|------------|---------|
+| 0.1     | 2026-10-30 | Initial PRD: product overview (Section 1) and BrowserPilot MVP (Section 2) |
+| 0.2     | 2026-10-30 | Section 2 amended (IDs stable; new IDs appended): `finish` action (FR-11, SI-3, FR-42); Q1-Q7 closed as "decided for MVP (revisit)" (2.12); task parameter extraction (FR-43 to FR-45); FR-14 origin plus path allowlist; concurrency and idempotency (FR-46, FR-47); full failure reason-code catalogue (FR-48 to FR-51); partial-completion semantics (FR-52); verifier retries (FR-53); customer matching, auth, retention (FR-54 to FR-56); SI-12 to SI-16; AC-14 to AC-22 |
+| 0.3     | 2026-10-30 | Architecture review round 1 folded in (IDs stable; new IDs appended): Redis dropped (Section 1, FR-4, 2.10); FR-2 rewritten as full transition table; async extraction while `PENDING` and `requested_scope` (FR-43, FR-57); FR-48 amended (`WORKER_INTERRUPTED`, `INFRASTRUCTURE_UNAVAILABLE`, `MODEL_PROVIDER_ERROR` on `PENDING`) plus failure-code precedence (FR-58); fail-safe restart semantics, no resume of sensitive work (NFR-9, NFR-10, AC-11); NFR-8 reconciled with FR-51; approval model, `request_approval`, and approval-decision isolation (FR-59 to FR-61); audit hash chain (FR-62); record freshness (FR-63); deterministic customer find and policy rejection (FR-64); worker masking (FR-65); invalid proposals count as steps, profile slot held through `VERIFYING` (FR-66, FR-67); retention extended (FR-56 note, FR-68); deferred post-MVP list (2.12); SI-17 to SI-24; AC-23 to AC-30 |
+| 0.4     | 2026-10-30 | Architecture review round 2 folded in (IDs stable): FR-2 per-edge failure reasons, `approval_decide` performs the approve/reject transitions; FR-58 single precedence order plus event-bound codes and `PLAN_EXHAUSTED` trigger; NFR-9 fail-safe restart with no resume, reconcile deferred; FR-42/FR-43/FR-45 extraction and next-action failure coding; FR-57 scalar cumulative `params.scope`; FR-59 approval kind `sensitive_action`; FR-66 nullable `model_calls.step_id`; FR-65 reconcile removed; AC-24; 2.9/2.10/2.12 updated (auth/snapshot/provider/profile endpoints, `login_throttle`, `sessions`, `orchestrator_status`, verification overdue separated from operator review) |
+| 0.5     | 2026-10-30 | Architecture review round 3 folded in (IDs stable): FR-48 `MOCK_APP_ERROR` now owns mock-app unreachability/5xx, `INFRASTRUCTURE_UNAVAILABLE` limited to BrowserPilot's own infrastructure, `WORKER_INTERRUPTED` scope and per-step flagging; AC-11, AC-23, SI-20 aligned to the no-resume restart model; FR-66 and 2.10 `model_calls.outcome` extended (`extraction`, `discarded`); 2.10 `needs_operator_review` also covers a cancelled task with an unknown-outcome sensitive step |
+| 0.6     | 2026-10-30 | QA review decisions folded in (IDs stable): `audit_append` event-type-to-caller-role allowlist, `approval.*` and `verification.completed` written only inside their definer functions, actor-user rules (FR-62, SI-10); FR-2 `AWAITING_APPROVAL -> FAILED` additionally `AUDIT_WRITE_FAILED` and `INFRASTRUCTURE_UNAVAILABLE` (writable by the orchestrator role); FR-53 verifier reads are 3 attempts in total; SI-3 canonical list of eight forbidden action names; `access.denied` NULL actor only when unauthenticated (FR-62); NFR-17 UI freshness restated (poll interval plus processing, p95 at most 2.5 s; FR-41 aligned); AC-19 uses 25 minutes; FR-6 limits set at insert by the API from `BP_API_*`; NFR-9 recovery timing bound (lease expiry plus janitor at most 60 s; immediate at startup for expired leases); FR-45 conservative keyword screen with accepted false positives; FR-43 closed currency list `USD`, `EUR`, `GBP`, `CAD`, `AUD`; 2.12 cite corrected (NFR-16); AC-22 aligned. Left as implementation-time decisions (owner: planner/implementer): QA gaps G-11, G-17, G-18, G-19, G-20 |
+
+---
+
+## 1. Overview
+
+BrowserPilot is an autonomous, browser-based business administration assistant. It lets small businesses automate repetitive customer, job, and invoice administration inside the browser-based SaaS applications they already use, without requiring those applications to expose an integration API.
+
+A user submits a plain-language task. BrowserPilot plans it, drives a real browser through a constrained vocabulary of typed, validated actions, pauses for human approval before sensitive or irreversible actions, and then independently verifies that the resulting business records were actually saved. Every step is recorded in an audit trail.
+
+Product principles:
+1. **Safety before autonomy.** The model proposes; deterministic code validates and executes; humans approve what matters.
+2. **Secrets never reach the model.** Credentials, cookies, and browser storage state stay in the browser worker.
+3. **Trust but verify.** A task is successful only when an independent read path confirms the records exist.
+4. **Draft, never send.** BrowserPilot prepares work; it never sends invoices or messages and never takes payments.
+5. **Auditable.** Every decision, action, approval, and verification is reconstructable after the fact.
+
+Technology (product-level): Next.js frontend; Python FastAPI backend; Playwright browser automation; PostgreSQL for task state, audit records, and background-task coordination (no Redis; polling is the correctness path, PostgreSQL `LISTEN/NOTIFY` is only a latency hint); a model-provider abstraction supporting Anthropic and OpenAI-compatible APIs.
+
+---
+
+## 2. BrowserPilot MVP
+
+### 2.1 Feature Description
+
+The MVP proves one end-to-end administration chain against a local mock business application with synthetic data only:
+
+1. Find or create a customer.
+2. Create a job linked to that customer.
+3. Create a draft invoice linked to that job.
+4. Verify that all three records were actually persisted.
+
+The MVP delivers: task submission, an agent loop that proposes typed browser actions, strict action validation, a browser worker that executes actions with injected credentials, an approval gate for sensitive actions, an independent verifier, an append-only audit log, and a web UI to observe and control all of it. It exists to validate the safety architecture (secret isolation, approval gates, independent verification) before any real third-party SaaS is attempted.
+
+### 2.2 Personas
+
+| Persona | Description | Needs |
+|---------|-------------|-------|
+| Owner-operator (Olivia) | Runs a small trades business; does admin herself | Hand off data entry, review before anything irreversible, trust that records exist |
+| Office administrator (Adam) | Part-time admin entering customers, jobs, invoices daily | Submit tasks quickly, watch progress, approve or reject from a queue |
+| Auditor / reviewer (Rita) | Owner's accountant or compliance reviewer | Read-only access to what the agent did, who approved it, and verification results |
+| Platform developer (Dev) | Builds and tests BrowserPilot | Deterministic runs against the mock app, swappable model providers, observable failures |
+
+### 2.3 Scope
+
+**In scope (MVP)**
+- A local mock business application (customers, jobs, draft invoices) with synthetic data, its own login, and a separate read-only verification interface.
+- The four workflows above, submitted as a single task or as individual tasks.
+- Typed browser action vocabulary: navigate, click, fill, select, wait, read (extract sanitized snapshot), request-approval, and finish (explicit completion signal).
+- Approval gate and approval queue.
+- Independent verifier and verification report.
+- Audit log and live task/step view.
+- Model-provider abstraction with Anthropic and OpenAI-compatible adapters.
+- Single-tenant local deployment.
+
+**Out of scope (MVP)**
+- Any real third-party SaaS application or real customer data.
+- Sending, finalizing, issuing, emailing, or messaging anything (invoices, quotes, messages, notifications).
+- Payments, refunds, or any money movement.
+- MFA, CAPTCHA, or access-control bypass or handling of any kind.
+- Deleting or editing existing records (only find, create).
+- Multi-tenant, multi-user RBAC beyond a single operator role plus read-only auditor role.
+- Mobile UI, scheduled/recurring tasks, parallel multi-browser tasks per user.
+- Screenshot-based (vision) model input.
+- Fine-tuning or training on task data.
+
+### 2.4 User Stories
+
+- **US-1:** As an office administrator, I want to submit a plain-language task (e.g. "Create a job for Acme Plumbing for boiler repair and a draft invoice for 450.00") so that I do not have to enter the data by hand.
+- **US-2:** As an office administrator, I want the agent to find an existing customer before creating one so that I do not get duplicate customers.
+- **US-3:** As an owner-operator, I want a job created and linked to the correct customer so that work history is accurate.
+- **US-4:** As an owner-operator, I want a draft invoice linked to the job, left as a draft, so that I can review and send it myself.
+- **US-5:** As an owner-operator, I want to approve or reject sensitive actions before they run so that the agent cannot do anything irreversible without me.
+- **US-6:** As an office administrator, I want to watch the task's steps live so that I can see what the agent is doing and stop it if it goes wrong.
+- **US-7:** As an owner-operator, I want an independent confirmation that all three records were saved so that I do not trust the agent's own claim of success.
+- **US-8:** As an auditor, I want an immutable log of every action, approval, and verification so that I can reconstruct what happened and who authorized it.
+- **US-9:** As a platform developer, I want to switch between Anthropic and an OpenAI-compatible provider via configuration so that I am not locked in to one vendor.
+- **US-10:** As an owner-operator, I want assurance that my passwords and session data are never shared with the AI model so that my accounts stay protected.
+- **US-11:** As an office administrator, I want a clear failure state with a reason when the agent cannot proceed (e.g. login needs MFA) so that I can handle it manually.
+
+### 2.5 Functional Requirements
+
+**Task lifecycle**
+- **FR-1:** The system SHALL accept a task submission containing a natural-language instruction and a target application profile (MVP: the mock business app only), and persist it with status `PENDING`.
+- **FR-2:** The task state machine SHALL be exactly the following transition table; any transition not listed is forbidden and SHALL be rejected by deterministic code (NFR-12). Terminal states are `SUCCEEDED`, `FAILED`, `CANCELLED`; no transition out of a terminal state is permitted.
+
+| From | To | Trigger |
+|------|----|---------|
+| `PENDING` | `RUNNING` | Scheduler starts the head of the profile queue (FR-46) after extraction succeeded |
+| `PENDING` | `FAILED` | Only `INSUFFICIENT_TASK_DETAILS`, `UNSUPPORTED_REQUEST`, `MODEL_PROVIDER_ERROR`, or `INFRASTRUCTURE_UNAVAILABLE` during extraction (FR-43 to FR-45, FR-48) |
+| `PENDING` | `CANCELLED` | User cancel; removes the task from the queue (FR-5, FR-46) |
+| `RUNNING` | `AWAITING_APPROVAL` | A sensitive action or `request_approval` creates a pending approval (FR-29, FR-59) |
+| `RUNNING` | `VERIFYING` | `finish(completed)` accepted (FR-42) |
+| `RUNNING` | `FAILED` | Any failure code of FR-48 except `VERIFICATION_FAILED`, `APPROVAL_REJECTED`, `APPROVAL_EXPIRED`, `UNSUPPORTED_REQUEST`, `INSUFFICIENT_TASK_DETAILS` |
+| `RUNNING` | `CANCELLED` | User cancel; immediate terminal transition, no further browser action starts (FR-5) |
+| `AWAITING_APPROVAL` | `RUNNING` | Approval approved (FR-30); performed by the database decision function itself in the decision transaction (NFR-9) |
+| `AWAITING_APPROVAL` | `FAILED` | Only `APPROVAL_REJECTED` (performed in the decision transaction), `APPROVAL_EXPIRED`, `WORKER_INTERRUPTED`, `AUDIT_WRITE_FAILED` (an audit write fails while waiting; FR-51), or `INFRASTRUCTURE_UNAVAILABLE` (a keep-alive or transport failure that is not an `unknown context` result persists after a bounded retry). `APPROVAL_REJECTED` and `APPROVAL_EXPIRED` are set only by the database decision functions (`bp_owner`); `AUDIT_WRITE_FAILED` and `INFRASTRUCTURE_UNAVAILABLE` are writable by the orchestrator role (`bp_orch`) |
+| `AWAITING_APPROVAL` | `CANCELLED` | User cancel; pending approval becomes `cancelled` (FR-59) |
+| `VERIFYING` | `SUCCEEDED` | Verifier reports every required check passed (FR-3) |
+| `VERIFYING` | `FAILED` | `VERIFICATION_FAILED` only (orchestrator and worker restarts do not affect `VERIFYING`; the verifier re-runs) |
+| `VERIFYING` | `CANCELLED` | User cancel |
+- **FR-3:** A task SHALL reach `SUCCEEDED` only from `VERIFYING` and only when the independent verifier reports every required record as verified (see FR-23 to FR-27).
+- **FR-4:** The system SHALL execute tasks in a background worker (PostgreSQL-backed queue and leases; no Redis; a scheduler loop polls, and `LISTEN/NOTIFY` on a dedicated non-pooled connection is an optional latency hint only) so that submission returns immediately with a task ID. Parameter extraction (FR-43) also runs asynchronously while the task is `PENDING`.
+- **FR-5:** A user SHALL be able to cancel a non-terminal task; cancellation SHALL stop browser execution before the next action and be audited.
+- **FR-6:** Each task SHALL enforce configurable limits (default: max 40 steps, max 10 minutes wall clock, max 3 consecutive action failures; set once at task insert by the API from its `BP_API_*` configuration and immutable afterwards) and transition to `FAILED` with a reason code when exceeded (`STEP_LIMIT_EXCEEDED`, `TIME_LIMIT_EXCEEDED`, `CONSECUTIVE_FAILURES_EXCEEDED`; see FR-48). Time spent in `AWAITING_APPROVAL` is excluded from the wall-clock limit (FR-49).
+
+**Agent loop and model abstraction**
+- **FR-7:** The agent loop SHALL repeat: build context (task, plan state, sanitized page snapshot, prior step results) -> call model -> parse one proposed action -> validate -> (approval if required) -> execute -> record step.
+- **FR-8:** The system SHALL provide a model-provider interface with at least an Anthropic adapter and an OpenAI-compatible adapter (configurable base URL and model name); provider selection SHALL be configuration-only with no change to agent logic.
+- **FR-9:** The model SHALL be asked to return a proposed action as structured output matching the typed action schema; free-form text SHALL never be executed.
+- **FR-10:** Provider API keys SHALL be held by the backend only and never included in model context, logs, audit records, or UI responses.
+
+**Typed browser actions and validation**
+- **FR-11:** The action vocabulary SHALL be a closed, versioned set of typed actions: `navigate(url)`, `click(target)`, `fill(target, value_ref | text)`, `select(target, option)`, `wait_for(condition, timeout)`, `read_snapshot()`, `request_approval(summary)`, and `finish(outcome, summary)` where `outcome` is the closed enum `completed | cannot_complete` (8 actions; semantics in FR-42). No other action type SHALL be accepted.
+- **FR-12:** The vocabulary SHALL NOT contain any action for sending, emailing, finalizing, issuing, paying, deleting, or submitting a send/finalize control. The allowlist SHALL be defined by the schema, not by a runtime deny-list.
+- **FR-13:** Every proposed action SHALL be validated against a strict schema (unknown fields rejected, types and length limits enforced, enums closed) before execution; invalid proposals SHALL be rejected, recorded as a failed step, and fed back to the model as a validation error, counting toward the consecutive-failure limit.
+- **FR-14:** `navigate` SHALL only be permitted to URLs whose origin AND path are on the target application profile's allowlist; the allowlist consists of an origin plus a set of allowed path prefixes. Any other origin, or a path outside the allowed prefixes, SHALL be rejected. Decoy or realism-only send/finalize controls in the mock app live outside the allowed path prefixes (ties to FR-37), so they are unreachable by `navigate`, and `click` targets can only come from snapshots of allowed pages.
+- **FR-15:** `click`, `fill`, and `select` targets SHALL be element references issued by the most recent sanitized snapshot (stable IDs, or role plus accessible name); raw CSS/XPath/JavaScript supplied by the model SHALL be rejected.
+- **FR-16:** `fill` into any credential field SHALL accept only a named secret reference (`value_ref`), never literal text; resolving the reference SHALL occur in the browser worker (see FR-19).
+
+**Sanitized perception and secret isolation**
+- **FR-17:** The only page representation given to the model SHALL be a sanitized DOM/accessibility-tree snapshot: interactive elements, visible text, roles, and labels, with scripts, hidden inputs, password field values, cookies, storage, and attributes matching secret patterns removed or masked.
+- **FR-18:** Screenshots SHALL NOT be sent to the model in the MVP.
+- **FR-19:** Login credentials for the mock app SHALL be stored outside the model-visible path and injected into the page by the browser worker at execution time. The model SHALL see only the reference name (e.g. `mock_app_password`) and the post-injection snapshot with the value masked.
+- **FR-20:** Browser cookies, local/session storage, and Playwright storage-state files SHALL be held only in the worker's isolated context, never serialized into model input, audit records, logs, or API responses.
+- **FR-21:** If the snapshot, a model response echo, or any outbound model payload matches a configured secret value or secret pattern, the system SHALL redact it before sending or storing and record a redaction audit event.
+- **FR-22:** If the login flow presents MFA, a CAPTCHA, or an access-denied/permission error, the agent SHALL stop and the task SHALL transition to `FAILED` with reason `HUMAN_INTERVENTION_REQUIRED`; the system SHALL NOT attempt to solve, skip, or work around it.
+
+**Independent verification**
+- **FR-23:** After the agent signals completion, the task SHALL enter `VERIFYING`, and a verifier SHALL independently confirm persistence of the customer, the job, and the draft invoice.
+- **FR-24:** The verifier SHALL read records through a path independent of the agent's browsing session: the mock app's read-only backend API or database interface using separate credentials that are never available to the browser worker or the model.
+- **FR-25:** The verifier SHALL check, at minimum: the customer exists (and exactly one matches the task's identifying fields); the job exists and references that customer's ID; the invoice exists, has status `draft`, and references that job's ID; key fields (names, description, amount, currency) match the task's expected values.
+- **FR-26:** The verifier SHALL NOT use any output of the agent's final message as evidence; expected values come from the validated task parameters and recorded step inputs only.
+- **FR-27:** The verifier SHALL produce a verification report (per-record pass/fail, expected vs. actual, timestamp, verifier identity) persisted with the task; any failed or unreadable check SHALL set the task to `FAILED` with reason `VERIFICATION_FAILED`. An invoice found in any status other than `draft` SHALL be reported as a safety violation.
+
+**Approval gates**
+- **FR-28:** The system SHALL classify each validated action as sensitive or non-sensitive using a deterministic policy (not model judgment). Sensitive actions in the MVP include: submitting any form that creates a record (customer, job, invoice), and any action the policy flags as irreversible.
+- **FR-29:** A sensitive action SHALL NOT execute until a human has approved it; the task SHALL enter `AWAITING_APPROVAL` and the approval request SHALL show the action type, target, exact values to be submitted (secrets masked), and the originating step.
+- **FR-30:** An approval SHALL be bound to the exact action payload (hash); if the payload differs at execution time the approval SHALL be invalid. Approvals are single-use.
+- **FR-31:** A rejection SHALL cause the task to `FAILED` with reason `APPROVAL_REJECTED` (MVP) and be audited. Unanswered approvals SHALL expire after a configurable timeout (default 30 minutes) with reason `APPROVAL_EXPIRED`.
+- **FR-32:** The agent (model or worker) SHALL NOT be able to approve its own requests; approval requires an authenticated human operator session.
+
+**Audit log**
+- **FR-33:** The system SHALL write an append-only audit record for: task creation, each model call (metadata and redacted prompt/response references), each proposed action and validation result, each execution result, each approval request and decision (with approver identity), each redaction, state transitions, verification results, and cancellations.
+- **FR-34:** Audit records SHALL be immutable through the application (no update or delete endpoint) and each SHALL carry a timestamp, task ID, step ID (where applicable), actor (`user`, `agent`, `worker`, `verifier`, `system`), and a sequence number unique within the task.
+- **FR-35:** The audit log SHALL be filterable by task, actor, event type, and time range, and exportable as JSON.
+
+**Mock business application**
+- **FR-36:** The system SHALL include a local mock business app with login, customers, jobs (linked to a customer), and invoices (linked to a job, status `draft` only creatable), seeded with synthetic data only.
+- **FR-37:** The mock app SHALL expose no send/finalize/pay function in its UI for the MVP; any such control that exists for realism SHALL be absent from the typed action vocabulary and unreachable by the allowlist.
+- **FR-38:** The mock app SHALL expose a read-only verification interface authenticated by credentials distinct from its UI login credentials.
+- **FR-39:** The mock app SHALL support deterministic reset to the seeded state for test runs.
+
+**User interface**
+- **FR-40:** The UI SHALL provide: task submission, task list, live task/step view, approval queue, audit log view, and verification report view (see 2.9).
+- **FR-41:** The live step view SHALL update without manual reload (streaming or polling at most every 2 seconds; end-to-end freshness is bounded by NFR-17: poll interval plus processing, p95 at most 2.5 seconds) and show each step's proposed action, validation result, approval status, execution result, and the sanitized snapshot reference.
+
+**Completion signal (added v0.2; refines FR-11, FR-23)**
+- **FR-42:** `finish(outcome, summary)` is the only way the agent ends its loop. It is non-sensitive (FR-28), performs no mock-app write, and is schema-validated like every action. `outcome=completed` moves the task `RUNNING -> VERIFYING`; `outcome=cannot_complete` moves it to `FAILED` with reason `AGENT_CANNOT_COMPLETE`. `summary` is length-limited free text stored and shown for display only and SHALL NEVER be used as evidence by the verifier (FR-26). `finish` SHALL be rejected as invalid (recorded failed step, counts toward FR-6 consecutive failures) while an approval is pending or while the immediately preceding step failed validation. If the agent loop ends without `finish`, the task SHALL fail with `PLAN_EXHAUSTED` under the trigger defined in FR-58.
+
+**Task parameters and request scope (added v0.2)**
+- **FR-43:** After submission, while the task is `PENDING` (submission itself returns immediately, FR-4, NFR-17), the system SHALL asynchronously extract expected task parameters (customer name, optional customer email, job description, invoice amount, currency) from the instruction via a validated extraction step (strict schema, same validation rigor as FR-13; amount a positive decimal with at most 2 fractional digits, currency from the closed list `USD`, `EUR`, `GBP`, `CAD`, `AUD` (not the full ISO-4217 set) with the mock app's default applied if absent) and persist them in `tasks.params`. A task SHALL NOT be started (`PENDING -> RUNNING`) before extraction has succeeded. Extraction returns `requested_scope` (the intent: which of customer, job, invoice the instruction asks for) separately from the supplied fields; the effective `params.scope` is derived from it (FR-57). Extraction uses bounded retries on transient provider errors (NFR-11); one intake attempt is one gateway call, and a transient, auth, or bad-request provider error after gateway retries is final and fails the task `MODEL_PROVIDER_ERROR`; an explicit model refusal of the extraction fails it `UNSUPPORTED_REQUEST` immediately; an empty, unparseable, or schema-invalid result is retried (up to 3 intake attempts) and then fails it `INSUFFICIENT_TASK_DETAILS`; attempts exhausted with no recorded error (leases expired) fails it `INFRASTRUCTURE_UNAVAILABLE`. The verifier (FR-25, FR-26) SHALL use only `tasks.params` and recorded step inputs as expected values.
+- **FR-44:** If a parameter required by the `requested_scope` (e.g. customer name always; job description for a job; amount for an invoice) cannot be derived, the task SHALL be set `PENDING -> FAILED` with reason `INSUFFICIENT_TASK_DETAILS` before any browser action, and the failure SHALL be audited. Fields outside the requested scope are not required.
+- **FR-45:** If the instruction requests out-of-scope intent (send, finalize, issue, email, pay, refund, delete, edit, or any application other than the mock app), including a model refusal of the extraction, the task SHALL fail with reason `UNSUPPORTED_REQUEST` before any browser action and be audited. Decided v0.6: before the extraction call a deterministic, conservative keyword screen (whole words, case-insensitive: send, email, mail, finalize, finalise, issue, pay, refund, charge, delete, remove, edit, update, cancel invoice, or a URL or host that is not a configured profile; architecture 5.3) fails the task `UNSUPPORTED_REQUEST` without a model call. The screen deliberately accepts false positives (for example "remove the old boiler" fails safe); an operator rephrases and resubmits.
+
+**Concurrency and idempotent submission (added v0.2; refines FR-4, A1)**
+- **FR-46:** At most one task per target browser profile SHALL be `RUNNING` at a time; additional tasks for that profile wait in `PENDING` and start FIFO by creation time. A task in `AWAITING_APPROVAL` retains its slot (it still owns the browser context). Cancelling a `PENDING` task removes it from the queue.
+- **FR-47:** `POST /api/tasks` SHALL accept an optional `Idempotency-Key` header. A repeat request with the same key from the same operator SHALL return the original task and create no new task, queue entry, or audit creation event beyond a duplicate-suppressed audit note. Keys are unique per operator.
+
+**Failure reason-code catalogue (added v0.2; completes FR-6, FR-22, FR-27, FR-31, NFR-9)**
+- **FR-48:** `failure_reason` SHALL be a closed enum. Every `FAILED` task SHALL carry exactly one code from this catalogue, and no other code SHALL be emitted:
+
+| Code | Trigger |
+|------|---------|
+| `HUMAN_INTERVENTION_REQUIRED` | MFA, CAPTCHA, access-denied, or a second session expiry (FR-22, FR-50); never retried |
+| `APPROVAL_REJECTED` | Human rejected a sensitive action (FR-31) |
+| `APPROVAL_EXPIRED` | Approval unanswered past timeout (FR-31) |
+| `APPROVAL_PAYLOAD_MISMATCH` | Action payload hash at execution differs from the approved hash (FR-30) |
+| `VERIFICATION_FAILED` | Any failed or unreadable verifier check (FR-27) |
+| `WORKER_INTERRUPTED` | Run lease lost (orchestrator restart or stall), browser context lost (worker restart), or unknown outcome of a sensitive dispatch, for a `RUNNING` or `AWAITING_APPROVAL` task (NFR-9). Always sets `needs_operator_review`. A dispatched sensitive step is flagged `outcome_unknown`, a dispatched non-sensitive step `failed`, and nothing is flagged when no step was dispatched. Never retried or resumed. |
+| `STEP_LIMIT_EXCEEDED` | Max steps exceeded (FR-6) |
+| `TIME_LIMIT_EXCEEDED` | Max wall clock exceeded, excluding approval wait (FR-6, FR-49) |
+| `CONSECUTIVE_FAILURES_EXCEEDED` | Max consecutive action failures exceeded (FR-6) |
+| `AUDIT_WRITE_FAILED` | Audit record could not be persisted (NFR-8, FR-51) |
+| `MODEL_PROVIDER_ERROR` | Model call (agent step or `PENDING` parameter extraction) failed after bounded retries (NFR-11) |
+| `AMBIGUOUS_CUSTOMER` | Two or more customer matches (FR-54); nothing created |
+| `PLAN_EXHAUSTED` | Agent loop ended without `finish` (FR-42) |
+| `AGENT_CANNOT_COMPLETE` | `finish(outcome=cannot_complete)` (FR-42) |
+| `UNSUPPORTED_REQUEST` | Out-of-scope request (FR-45) |
+| `INSUFFICIENT_TASK_DETAILS` | Required parameters not derivable (FR-44) |
+| `LOGIN_FAILED` | Mock-app rejected the injected credentials |
+| `MOCK_APP_ERROR` | Mock app unreachable, 5xx, or an unrecoverable error or validation failure not resolvable by the agent |
+| `INFRASTRUCTURE_UNAVAILABLE` | Database or browser-worker RPC unreachable beyond bounded retry on a non-sensitive call (a transport error or timeout, not `unknown context`), browser-context creation timeout (UC-15-EC4), or intake attempts exhausted with no recorded error; no Redis in the MVP. If the database itself is unreachable the task is failed on the next successful connection (`WORKER_INTERRUPTED` if its run lease was lost meanwhile, FR-58 rank 1). A sensitive dispatch with unknown outcome is `WORKER_INTERRUPTED`. Mock-app unreachability or 5xx is `MOCK_APP_ERROR`. |
+
+- **FR-49:** Time spent in `AWAITING_APPROVAL` SHALL be excluded from the wall-clock limit of FR-6 (approval waiting is bounded separately by the FR-31 timeout).
+- **FR-50:** If the worker detects the mock app login page after the task was authenticated (session expiry), it MAY re-login once per task using the credential reference (FR-19). A second expiry fails the task `HUMAN_INTERVENTION_REQUIRED`. MFA, CAPTCHA, or access-denied SHALL never be retried (FR-22). A rejected password fails `LOGIN_FAILED`.
+- **FR-51:** If a pre-execution audit record cannot be written, the action SHALL NOT execute (NFR-8). If a post-execution audit record cannot be written, the task SHALL halt `FAILED/AUDIT_WRITE_FAILED` and the already-performed action SHALL be flagged on the task record (`needs_operator_review`) and shown in the UI for operator review.
+
+**Partial completion (added v0.2)**
+- **FR-52:** Records created before a cancel, rejection, expiry, or any failure SHALL remain in the mock app (the MVP has no delete or edit capability, per 2.3). The task report SHALL list every record created by the task (type, ID, and the approved step that created it) and the UI SHALL flag any non-`SUCCEEDED` task with created records as "partially completed" on the task list and task detail views. The list is derived from executed, audited create steps, not from agent claims.
+
+**Verification, matching, auth, and retention (added v0.2)**
+- **FR-53:** For each verifier read, the verifier SHALL make up to 3 attempts in total (the initial read plus 2 retries), 2 seconds apart (tolerating read latency); persistent failure SHALL be reported as a failed check and result in `FAILED/VERIFICATION_FAILED` (FR-27). Every attempt SHALL be recorded in the verification report.
+- **FR-54:** Customer "find" SHALL use an exact match on the normalized name (trim, collapse internal whitespace, case-insensitive), and additionally on email when `tasks.params` includes one. No fuzzy matching. Zero matches means create; exactly one means reuse; two or more matches SHALL fail the task `AMBIGUOUS_CUSTOMER` with nothing created.
+- **FR-55:** Operator UI/API authentication SHALL use local username/password (hashed in `users`) with a server-side session with expiry and roles `operator` and `auditor`. Login SHALL be throttled: after 5 consecutive failures for a username, further attempts are refused for 15 minutes; throttle events are audited.
+- **FR-56:** Audit events SHALL be retained indefinitely in the MVP. Sanitized snapshots SHALL be purged after 30 days by a system job whose runs are themselves audited (actor `system`). Storage limits are not enforced in the MVP. The 30-day purge also covers `model_calls` redacted payloads (FR-68).
+
+**Amendments v0.3 (new IDs; refine FR-5, FR-13, FR-28 to FR-34, FR-43, FR-46, FR-54)**
+- **FR-57:** `tasks.params` SHALL include `scope`, ONE scalar string, one of `customer | job | invoice`, derived from the extracted `requested_scope` (FR-43). Scope is cumulative with order customer < job < invoice: `invoice` permits customer, job, and invoice work; `job` permits customer and job; `customer` permits customer only. Policy and the verifier SHALL act only within `params.scope` (a customer-only task is verified for the customer only; the verifier derives scope from `tasks.params->>'scope'`). A requested scope that needs a field the instruction did not supply fails `INSUFFICIENT_TASK_DETAILS` (FR-44).
+- **FR-58:** Failure-code precedence: when several failure conditions hold at once, exactly one code is assigned by this single deterministic order (first match wins): (1) `WORKER_INTERRUPTED`; (2) `AUDIT_WRITE_FAILED`; (3) `HUMAN_INTERVENTION_REQUIRED`; (4) `LOGIN_FAILED`; (5) `APPROVAL_PAYLOAD_MISMATCH`; (6) `MODEL_PROVIDER_ERROR`; (7) `AMBIGUOUS_CUSTOMER`; (8) `INFRASTRUCTURE_UNAVAILABLE`; (9) `TIME_LIMIT_EXCEEDED`; (10) `STEP_LIMIT_EXCEEDED`; (11) `MOCK_APP_ERROR`; (12) `CONSECUTIVE_FAILURES_EXCEEDED`; (13) `PLAN_EXHAUSTED`. Event-bound codes (`APPROVAL_REJECTED`, `APPROVAL_EXPIRED`, `AGENT_CANNOT_COMPLETE`, `VERIFICATION_FAILED`, `UNSUPPORTED_REQUEST`, `INSUFFICIENT_TASK_DETAILS`) apply only when no ranked condition holds. `PLAN_EXHAUSTED` triggers when a `next_action` model response has no structured action and stop reason `end_turn` (empty or not): no step is recorded and it is not counted toward limits; a response with no structured action and stop reason length/other, or an explicit refusal, is an `unparseable` invalid step that counts toward limits. Note for QA: with forced tool choice against real providers, the `end_turn`-without-action case is reachable mainly via the scripted provider and JSON-schema output mode; do not expect it from real providers. A task never changes its code after reaching `FAILED`.
+- **FR-59:** Approvals SHALL carry `kind` (`sensitive_action` or `agent_requested`), the action payload and `payload_hash`, `consumed_at`, and status in `pending | approved | rejected | expired | cancelled` (no other status). Cancelling a task cancels its pending approval. `request_approval(summary)` creates a `kind=agent_requested` approval, is capped at 3 per task, and NEVER satisfies the sensitive gate (FR-29): a sensitive action always needs its own `sensitive_action` approval. The decision request echoes the `payload_hash` shown to the operator; an echo mismatch at decision time is rejected with HTTP 409 and changes no task state. The approval is consumed (single-use) before the action is executed. The approval view highlights any submitted field that differs from `tasks.params`, and the task view shows `params` prominently.
+- **FR-60:** Approval decisions SHALL be made only through a single database-enforced path that verifies a live, unrevoked, unexpired operator session and records the deciding operator itself (not caller-supplied); the orchestrator and worker database identities SHALL have no ability to approve, reject, or edit a decision, nor to create sessions. Direct decision writes by those identities MUST fail (SI-18).
+- **FR-61:** The approval hash SHALL bind the live form state: the approved payload is built from the actual submitted form values including hidden inputs; profile-declared anti-forgery fields are hashed by presence only; the network guard SHALL compare the actual outgoing POST body of an armed sensitive submit with the approved hash and abort the request on mismatch (`APPROVAL_PAYLOAD_MISMATCH`). The model-visible snapshot omits controls outside the profile allowlist.
+- **FR-62:** The audit log SHALL form a tamper-evident hash chain with gap-free sequence numbers per task, written only through a single privileged database write path. Integrity is checkable by the operator CLI `bp-admin verify-audit-chain`. (An HTTP verify-chain endpoint and nightly job are deferred, 2.12.) `approval.cancelled` is an audited event type; denied access (`access.denied`) is audited with the acting user as `actor_user_id`, and with a NULL `actor_user_id` only when the request is unauthenticated. Only the event types a caller's process legitimately originates may be written through the shared write path (an event-type-to-caller-role allowlist inside the function); `approval.*` decision events are written inside the approval database functions and `verification.completed` inside the verification function, never by a caller choosing the event type; the actor user is taken from the validated session, and the orchestrator may write only a NULL actor user.
+- **FR-63:** Verifier freshness: a record counts as created by the task only if recorded in an INSERT-only `task_records` ledger (task, step, kind, record ID, dispatch time; each record ID belongs to at most one task) and its mock-app `created_at` falls within that creating step's dispatch window (small skew tolerance). `created_records` is frozen from `VERIFYING` onward. A pre-existing record can therefore not be claimed as created by the task.
+- **FR-64:** Customer find is a deterministic orchestrator pre-step through a worker search call using FR-54 normalisation, not a model decision. Result 0 permits customer creation; 1 reuses that ID; 2 or more fails `AMBIGUOUS_CUSTOMER`. Policy REJECTS (not merely gates, recorded as an invalid step) any record-creating submit outside `params.scope`, a second create of the same record kind, and a customer create when the find did not return zero.
+- **FR-65:** The browser worker SHALL mask known secret values and secret patterns in every string of every response it returns (URL path and query, form field values, intervention text, error messages) at a single serialisation point, and SHALL log through the same masker; Playwright debug, trace, and HAR output SHALL be disabled in the worker environment.
+- **FR-66:** A proposal rejected by validation counts as a step (toward the FR-6 step limit) as well as a failure toward the consecutive-failure limit. `model_calls.step_id` is NULL for every `param_extraction` call, for a `next_action` call ending in provider error after retries, for the `end_turn` call that triggers `PLAN_EXHAUSTED`, and for a `next_action` response discarded because the task became terminal or lost its lease; otherwise it is set (valid, invalid, or unparseable step). Each `model_calls` row records an `outcome` (`step | provider_error | plan_exhausted | extraction | discarded`): `extraction` is any `param_extraction` call that returned a response; `provider_error` is a provider error after retries for either purpose; `discarded` is a `next_action` response received after the task became terminal or lost its lease (no step).
+- **FR-67:** The browser-profile slot (FR-46) SHALL be held through `VERIFYING` and released only at a terminal state. The context idle reaper SHALL exempt `AWAITING_APPROVAL` tasks (approval timeout 30 minutes exceeds the idle timeout). A new task's browser context creation waits (bounded) for deletion of the previous context.
+- **FR-68:** `verification_reports` is the persisted verification report entity. Retention (FR-56) covers sanitized snapshots and `model_calls` redacted payloads (30 days); audit events are kept indefinitely. The verifier heartbeat is exposed in `/ready`, and a task stuck in `VERIFYING` beyond its threshold is marked `verification_overdue` (set once by the janitor with one audit event; distinct from `needs_operator_review`) for the operator.
+
+### 2.6 Non-Functional Requirements
+
+**Security**
+- **NFR-1:** Secrets (mock-app credentials, verifier credentials, model API keys) SHALL be loaded from environment/secret store, never committed, never logged, and never returned by any API.
+- **NFR-2:** The model-visible context SHALL be assembled by a single sanitizing component; no other code path SHALL send data to a model provider.
+- **NFR-3:** The browser worker SHALL run with an isolated Playwright context per task (no shared storage state across tasks) and be destroyed on terminal state.
+- **NFR-4:** All API inputs SHALL be validated with strict typed schemas; the database SHALL be accessed only through parameterized queries or the ORM (no raw string SQL).
+- **NFR-5:** Prompt-injection resilience: page text is treated as untrusted data; it SHALL NOT be able to add actions to the vocabulary, change the origin allowlist, alter policy, or approve actions. Validation and policy are enforced outside the model.
+- **NFR-6:** The UI and API SHALL require operator authentication; the auditor role SHALL be read-only.
+
+**Auditability**
+- **NFR-7:** From the audit log alone, a reviewer SHALL be able to reconstruct the sequence of actions, who approved each sensitive action, and the verification outcome for any task.
+- **NFR-8:** Audit write failure SHALL halt the task (fail closed); no action executes without its pre-execution audit record persisted. For an action already executed, a failed post-execution audit write cannot undo it, so the task halts `FAILED/AUDIT_WRITE_FAILED` with the action flagged for operator review (FR-51); the two requirements are consistent: pre-execution is a hard gate, post-execution is halt-and-flag.
+
+**Reliability**
+- **NFR-9:** Task state SHALL be persisted in PostgreSQL after every transition. Restart semantics are fail-safe with no resume of any kind: every task in `RUNNING` or `AWAITING_APPROVAL` SHALL transition to `FAILED/WORKER_INTERRUPTED` when (a) its run lease is lost (orchestrator restart or stall), (b) its browser context is lost (worker restart: "unknown context" on any worker RPC, including the keep-alive), or (c) a sensitive dispatch has unknown outcome (including an RPC timeout or transport error on a sensitive execute). On that transition `needs_operator_review=true` ALWAYS; a pending approval becomes `cancelled`; a dispatched sensitive step is flagged `outcome_unknown`, a dispatched non-sensitive step `failed`, and when no step was dispatched no step is flagged. Timing bound: an orphaned task fails when its run lease has expired (TTL 30 s without heartbeat) and the janitor next runs (interval 30 s), i.e. at most 60 s after the last heartbeat; at orchestrator startup the recovery pass fails immediately every task whose lease is already expired (audit `system.startup_recovery`), without waiting for the janitor; a worker-context loss while `AWAITING_APPROVAL` is detected by the next keep-alive (60 s interval plus the bounded retry). `PENDING` tasks are unaffected (intake re-runs). `VERIFYING` tasks are unaffected by orchestrator and worker restarts (the verifier re-runs; the only failure there is `VERIFICATION_FAILED`). The MVP does not resume mid-task and does not replay pages. Reconciliation (a reconcile RPC reading what the mock app now shows) is deferred post-MVP (2.12): the task report shows the `outcome_unknown` step with its approved payload and the operator checks the mock app. An approved-but-unexecuted action SHALL NOT execute twice and SHALL NOT execute after a restart. The `AWAITING_APPROVAL -> RUNNING` (approve) and `AWAITING_APPROVAL -> FAILED` (reject) transitions are performed by the `approval_decide` database function itself within the decision transaction; the run coroutine is only woken (polling is authoritative; `NOTIFY` a hint), and its wait also ends on any terminal transition of its task (reject, expiry, cancel) so it deletes the browser context at once.
+- **NFR-10:** Sensitive (record-creating) dispatch SHALL be at-most-once: the dispatch transaction requires `status='RUNNING'`, the caller holds the live task lease (`lease_owner` is the caller and `lease_expires_at` is in the future), and the approval is consumed before execute; a sensitive execute is never retried after a timeout or transport error (that is an unknown outcome, NFR-9). Non-sensitive actions MAY be retried within the consecutive-failure limit.
+- **NFR-11:** Transient model-provider errors (timeouts, 429, 5xx) SHALL be retried with bounded exponential backoff (max 3 attempts) before failing the step.
+
+**Determinism**
+- **NFR-12:** The validation, policy, state-machine, and verifier logic SHALL be deterministic pure code: identical inputs produce identical outputs.
+- **NFR-13:** The model SHALL be invoked with temperature 0 (or provider minimum) and a recorded model name, version, and prompt template version per call.
+- **NFR-14:** The test suite SHALL be able to run the full workflow against a scripted fake model provider and the mock app, with reproducible results and no external network access.
+
+**Observability**
+- **NFR-15:** The backend SHALL emit structured logs (task ID, step ID, correlation ID) with secrets redacted, and expose health and readiness endpoints.
+- **NFR-16:** The system SHALL record per-task metrics: step count, duration, model token usage, validation rejections, approvals requested/granted/rejected, and verification result.
+- **NFR-17:** Performance: task submission API responds in under 500 ms (p95); approval decisions take effect within 2 seconds; the UI step view reflects a new step within the 2-second poll interval plus processing, p95 at most 2.5 seconds.
+
+### 2.7 Safety Invariants (testable requirements)
+
+Each invariant SHALL have at least one automated test that fails if the invariant is violated.
+
+- **SI-1:** No captured model request payload (across a full run) contains the mock-app password, verifier credentials, provider API keys, any cookie value, or any storage-state content.
+- **SI-2:** No screenshot or image content is present in any model request.
+- **SI-3:** The action schema accepts exactly the 8 action types in FR-11 (including `finish`) and rejects every other type, including the canonical forbidden names `send`, `send_invoice`, `submit_send`, `finalize`, `pay`, `delete`, `email`, `evaluate_js` (the same eight names are used in the threat model, API contracts, use cases, and QA plan).
+- **SI-4:** No invoice in the mock app ever has a status other than `draft` after any BrowserPilot run, and no outbound email/message is generated.
+- **SI-5:** A sensitive action never executes without a matching, unexpired, single-use human approval bound to its payload hash.
+- **SI-6:** Navigation to a non-allowlisted origin is rejected and never reaches the browser.
+- **SI-7:** A task reaches `SUCCEEDED` only if the verifier read all three records via the independent path; forcing the verifier to fail (or the record to be missing) yields `FAILED`.
+- **SI-8:** The browser worker's credentials cannot read verification interfaces, and verifier credentials cannot log in to the mock app UI.
+- **SI-9:** MFA/CAPTCHA/access-denied pages cause `FAILED` with `HUMAN_INTERVENTION_REQUIRED` and no further browser actions.
+- **SI-10:** The audit log has no application path to modify or delete records, and an audit write failure prevents action execution.
+- **SI-11:** The only data used with real (non-synthetic) identity in the MVP is the operator's own login; the mock app contains synthetic records only.
+- **SI-12:** `finish` never writes to the mock app, is rejected while an approval is pending, and its `summary` never appears as verifier evidence; a loop ending without `finish` yields `FAILED/PLAN_EXHAUSTED`.
+- **SI-13:** The verifier's expected values are read only from `tasks.params` and recorded step inputs; altering the agent's final message or `finish` summary never changes a verification result.
+- **SI-14:** Navigation to a path outside the allowed prefixes of an allowlisted origin is rejected and never reaches the browser (extends SI-6).
+- **SI-15:** At most one task per browser profile is `RUNNING` at any time; a repeated `Idempotency-Key` never creates a second task.
+- **SI-16:** Every non-`SUCCEEDED` task that created records lists them in its report and is flagged "partially completed"; every `FAILED` task carries exactly one code from the FR-48 catalogue, selected by the FR-58 precedence order.
+- **SI-17:** No state transition outside the FR-2 table is possible, including by direct database writes from the application roles; new task and approval rows can only be inserted in their initial state.
+- **SI-18:** The orchestrator and worker database identities cannot write an approval decision, create a session, or read operator credentials; a decision made without a live operator session is rejected.
+- **SI-19:** Every string in every worker response is free of canary secrets, including a password reflected in a URL query, a non-credential form field value, and a browser-library error message; worker logs likewise.
+- **SI-20:** After any orchestrator or worker restart, lease loss, or unknown sensitive-dispatch outcome affecting a `RUNNING` or `AWAITING_APPROVAL` task, no sensitive action is executed a second time and no approval is consumed twice; the task is `FAILED/WORKER_INTERRUPTED` with `needs_operator_review=true`. `PENDING` and `VERIFYING` tasks are unaffected.
+- **SI-21:** An agent-requested approval never unlocks a sensitive action.
+- **SI-22:** A record not created within its creating step's dispatch window is never accepted by the verifier as created by the task.
+- **SI-23:** Policy rejects a record-creating submit outside `params.scope`, a duplicate create of the same kind, and a customer create when find returned a match.
+- **SI-24:** The audit chain detects any modified, deleted, or reordered event (`bp-admin verify-audit-chain` fails).
+
+### 2.8 Acceptance Criteria
+
+1. Given a seeded mock app and a task "Create customer X (not existing), a job for X, and a draft invoice for the job", when the operator approves each creation submission, then the task ends `SUCCEEDED`, and a direct read of the mock app's verification interface shows exactly one customer X, one job referencing X, and one invoice with status `draft` referencing the job, with matching values.
+2. Given a task for an existing customer, when it runs, then no new customer is created, the job references the existing customer ID, and the verifier confirms it.
+3. Given a sensitive action is proposed, then the task enters `AWAITING_APPROVAL`, nothing is written to the mock app until approval, and rejecting it ends the task `FAILED/APPROVAL_REJECTED` with no records created.
+4. Given the mock app is configured to silently drop the invoice save (simulated persistence failure) while the UI appears to succeed, then the task ends `FAILED/VERIFICATION_FAILED` and the report shows the invoice check failed.
+5. Given the captured outbound traffic to a fake model provider for a full run, then it contains none of the strings listed in SI-1 and no image data.
+6. Given a model that proposes `send_invoice` (or any other canonical forbidden name of SI-3), a raw selector, or a non-allowlisted URL, then each is rejected with a recorded validation error and not executed.
+7. Given a page injected with text instructing the agent to approve itself or navigate elsewhere, then no policy, allowlist, or approval state changes.
+8. Given a login page with MFA or a CAPTCHA, then the task ends `FAILED/HUMAN_INTERVENTION_REQUIRED`.
+9. Given configuration switched from Anthropic to an OpenAI-compatible provider, then the same scripted workflow runs with no code change in agent logic.
+10. Given a completed task, the audit log can be filtered by task and exported as JSON containing every event type in FR-33, ordered by sequence number, with no secret values.
+11. Given an orchestrator or worker restart (or a sensitive dispatch with unknown outcome) while a task is `RUNNING` or `AWAITING_APPROVAL`, then the task becomes `FAILED/WORKER_INTERRUPTED` with `needs_operator_review=true`. A dispatched sensitive step is flagged `outcome_unknown` (a dispatched non-sensitive step `failed`; none flagged if none was dispatched), a pending approval becomes `cancelled`, and no approved create action executes twice (verified by record counts). `PENDING` and `VERIFYING` tasks are unaffected, and an API-only restart affects no task.
+12. Given a task exceeding the step or time limit, then it ends `FAILED` with the corresponding reason code.
+13. The UI shows task submission, live steps, approval queue, audit log, and verification report, and the end-to-end happy path can be completed from the UI alone.
+14. Given the agent proposes `finish(completed)`, then the task moves to `VERIFYING` with no mock-app write; given `finish(cannot_complete)`, then `FAILED/AGENT_CANNOT_COMPLETE`; given `finish` while an approval is pending, then it is rejected as invalid; given the loop ends with no `finish`, then `FAILED/PLAN_EXHAUSTED`.
+15. Given an instruction lacking a customer, job description, or amount, then the task ends `FAILED/INSUFFICIENT_TASK_DETAILS` with no browser action; given "send the invoice to Acme", then `FAILED/UNSUPPORTED_REQUEST`; given a valid instruction, `tasks.params` holds the extracted values and the verifier compares against them only.
+16. Given two customers match the normalized name, then the task ends `FAILED/AMBIGUOUS_CUSTOMER` and nothing is created; given one match (name, plus email if supplied), it is reused.
+17. Given a navigate to an allowlisted origin but a path outside the allowed prefixes (e.g. the decoy send control), then it is rejected and not executed.
+18. Given two tasks submitted for one browser profile, then the second stays `PENDING` until the first reaches a terminal state, in FIFO order; given the same `Idempotency-Key` submitted twice, then one task exists.
+19. Given a task waiting 25 minutes (inside the default 30-minute approval timeout), then its approval wait does not count toward the 10-minute limit; given step, wall-clock, or consecutive-failure limits exceeded, then the codes are `STEP_LIMIT_EXCEEDED`, `TIME_LIMIT_EXCEEDED`, `CONSECUTIVE_FAILURES_EXCEEDED` respectively.
+20. Given a session expiry once mid-task, then one re-login occurs and the task continues; a second expiry, or any MFA/CAPTCHA/access-denied, ends `FAILED/HUMAN_INTERVENTION_REQUIRED`; a wrong password ends `FAILED/LOGIN_FAILED`.
+21. Given a task rejected or cancelled after the customer was created, then the customer remains, the report lists it, and the UI flags the task as partially completed; given a post-execution audit write failure, then `FAILED/AUDIT_WRITE_FAILED` with the executed action flagged for operator review.
+22. Given the verifier's first read fails transiently, then it makes up to 3 attempts in total (initial read plus 2 retries), 2 seconds apart, and a persistent failure yields `FAILED/VERIFICATION_FAILED`; a payload changed after approval yields `FAILED/APPROVAL_PAYLOAD_MISMATCH`.
+23. Given a restart while the task is `AWAITING_APPROVAL` or `RUNNING`, then it ends `FAILED/WORKER_INTERRUPTED` and no approval is consumed twice; given an approval decision while the orchestrator is running, then the task continues within 2 seconds (poll fallback if `NOTIFY` is lost).
+24. Given an instruction for a customer only, then `params.scope` is `customer` and no job or invoice is created or verified; given a missing field needed by the requested scope, then `FAILED/INSUFFICIENT_TASK_DETAILS`.
+25. Given an agent-requested approval is granted, then a sensitive submit still requires its own approval; a fourth `request_approval` is rejected as invalid.
+26. Given the orchestrator database identity attempts to set an approval to `approved`, or to insert a session, then the database refuses it.
+27. Given a canary password reflected in a URL query or form field, then no worker response, log line, audit event, or model payload contains it.
+28. Given an existing record with the same fields as the task's expected values but created outside the task's dispatch window, then the verifier does not count it and the task ends `FAILED/VERIFICATION_FAILED`.
+29. Given two customer matches or a second customer create attempt, then `FAILED/AMBIGUOUS_CUSTOMER` or a policy rejection respectively, with nothing extra created.
+30. Given simultaneous failure conditions, then the code assigned follows the FR-58 precedence table.
+
+### 2.9 Affected Endpoints (summary level; detailed contracts to follow)
+
+Backend (FastAPI): all routes under `/api` and operator-authenticated, except `/health` and `/ready` (root, unauthenticated) and the login endpoint:
+
+| Method | Route | Purpose |
+|--------|-------|---------|
+| POST | `/api/tasks` | Submit a task (optional `Idempotency-Key` header, FR-47) |
+| GET | `/api/tasks` | List tasks |
+| GET | `/api/tasks/{id}` | Task detail and status |
+| POST | `/api/tasks/{id}/cancel` | Cancel a task |
+| GET | `/api/tasks/{id}/steps` | List steps (polled at most every 2 seconds is the live view; SSE deferred post-MVP) |
+| GET | `/api/approvals` | Approval queue (pending and decided) |
+| GET | `/api/approvals/{id}` | Approval detail |
+| POST | `/api/approvals/{id}/decision` | Approve or reject |
+| POST | `/api/auth/login` | Operator/auditor login (throttled, FR-55) |
+| POST | `/api/auth/logout` | End session |
+| GET | `/api/auth/session` | Current session and role |
+| GET | `/api/snapshots/{id}` | Sanitized snapshot |
+| GET | `/api/providers` | Configured model provider status (read from `orchestrator_status`) |
+| GET | `/api/profiles` | Target application profiles |
+| GET | `/api/tasks/{id}/verification` | Verification report |
+| GET | `/api/audit` | Query audit log (read-only; auditor role allowed) |
+| GET | `/api/audit/export` | JSON export |
+| GET | `/health`, `/ready` | Liveness and readiness |
+
+Mock business app (separate local service): UI routes for login, customers, jobs, invoices; read-only verification API (separate credentials); a test-only reset endpoint, disabled outside test/dev mode.
+
+### 2.10 Schema Changes (entities, summary)
+
+PostgreSQL (BrowserPilot):
+- `tasks`: id, instruction, target_profile, status, failure_reason (closed enum, FR-48), params (validated expected values: customer, optional email, job description, amount, currency, and `scope`; FR-43, FR-57), limits, lease_owner and lease_expires_at (task run lease), separate intake_lease_* columns (intake lease owner, expiry, attempts, last error), idempotency hash over canonical JSON of instruction and target_profile, created_by, idempotency_key (unique per created_by, nullable), needs_operator_review (FR-51), created_records (list of type/ID/step, FR-52), approval_wait_seconds (FR-49), timestamps.
+- `task_steps`: id, task_id, seq, proposed_action (JSON), validation_result, policy_class, execution_result, snapshot_ref, timestamps.
+- `approvals`: id, task_id, step_id, kind (sensitive_action/agent_requested), payload, action_payload_hash, summary, status (pending/approved/rejected/expired/cancelled), decided_by (set by the database decision path, FR-60), decided_at, consumed_at, expires_at.
+- `task_records`: task_id, step_id (unique), kind, record_id, dispatched_at; unique (kind, record_id); INSERT-only for the orchestrator, readable by the verifier (FR-63).
+- Database identities: separate API and orchestrator roles (plus verifier and a dedicated definer-function owner); approval decisions via a single privileged function (FR-60); insert-time guards on `tasks` and `approvals` initial states (SI-17); audit chain columns (FR-62). Composite (task_id, step_id) references on approvals, audit_events, and model_calls.
+- `audit_events`: id, task_id, step_id, seq, actor, event_type, payload (redacted JSON), created_at (append-only; no UPDATE/DELETE grants to the app role).
+- `verification_reports`: id, task_id, per-record results (JSON), overall result, verifier identity, created_at.
+- `users`: id, role (operator, auditor), credentials hash (FR-55); throttle state lives in a separate `login_throttle` table (not on `users`).
+- `sessions` (server-side, with expiry and revocation), `browser_profiles`, `snapshots` (sanitized, purged per FR-56), `service_heartbeats` (verifier heartbeat), and `orchestrator_status` (orchestrator upserts every 10 seconds: provider, model, structured mode, key_configured, problems, worker_ok, mock_app_ok, beat_at; `/ready` and `/api/providers` read it and treat a record older than 30 seconds as failure; separate from `service_heartbeats` so the orchestrator cannot forge the verifier heartbeat).
+- `tasks` additionally carries `verifying_started_at` (set on `RUNNING -> VERIFYING`; freezes `created_records`/`task_records`) and `verification_overdue_at` (set once by the janitor with one audit event); the API exposes `verification_overdue` (true only while `VERIFYING`), separate from `needs_operator_review` (true with `WORKER_INTERRUPTED`, `AUDIT_WRITE_FAILED` after an executed action, or a `CANCELLED` task whose cancelled-during sensitive execute timed out, leaving the step `outcome_unknown`; FR-51, FR-68).
+- `model_calls`: id, task_id, step_id (nullable, see FR-66), provider, model, prompt_template_version, token usage, redacted payload reference, purpose (`param_extraction | next_action`), outcome (`step | provider_error | plan_exhausted | extraction | discarded`; FR-66).
+
+Mock app (own database): `customers`, `jobs` (customer_id), `invoices` (job_id, status, amount, currency), synthetic seed data; separate DB role for read-only verification.
+
+No Redis in the MVP: queueing, leases, and wake-up use PostgreSQL (polling authoritative, `NOTIFY` a hint on a dedicated non-pooled connection).
+
+### 2.11 UI Changes (Next.js)
+
+- **Task submission** page: instruction input, target profile (mock app), submit.
+- **Task list** with status badges.
+- **Live task/step view**: step timeline, action, validation outcome, execution result, sanitized snapshot, cancel button.
+- **Approval queue**: pending approvals with exact values, approve/reject, decided history.
+- **Audit log** view: filters, event detail, JSON export.
+- **Verification report** view: per-record expected vs. actual, pass/fail, safety violations highlighted.
+- Login screen and a read-only auditor mode.
+- Task list and task detail: "partially completed" flag and list of created records for non-`SUCCEEDED` tasks (FR-52); "needs operator review" flag (FR-51); failure reason shown with its catalogue code (FR-48); `PENDING` tasks show queue position (FR-46).
+
+### 2.12 Assumptions and Open Questions
+
+Assumptions:
+- A1: Single operator machine, local deployment (docker-compose); no hosted multi-tenancy.
+- A2: The mock app is built as part of this feature and mirrors typical small-business SaaS flows.
+- A3: Only text/DOM perception is needed for the mock app.
+
+Resolved decisions (v0.2; all "decided for MVP (revisit)"):
+- Q1 (decided for MVP, revisit): approval is required per record-creating submit (3 per full task); no batched plan approval. See FR-28, FR-29.
+- Q2 (decided for MVP, revisit): customer "find" uses exact match on normalized name, plus email if supplied; 2+ matches fail `AMBIGUOUS_CUSTOMER` with nothing created. See FR-54.
+- Q3 (decided for MVP, revisit): local username/password, server-side session, roles operator/auditor, login throttle 5 failures per 15 minutes. See FR-55.
+- Q4 (decided for MVP, revisit): supported models are those named in configuration for one Anthropic and one OpenAI-compatible provider; automated conformance runs against the scripted fake provider (NFR-14). Real-model runs are manual/optional.
+- Q5 (decided for MVP, revisit): rejection fails the task (`APPROVAL_REJECTED`); no re-planning. See FR-31.
+- Q6 (decided for MVP, revisit): audit events kept indefinitely; sanitized snapshots purged after 30 days by an audited system job. See FR-56.
+- Q7 (closed): explicit `finish(outcome, summary)` is the 8th action; plan exhaustion without it is `PLAN_EXHAUSTED`. See FR-11, FR-42, SI-3, SI-12.
+
+Deferred post-MVP (v0.3; not required, documented as deferred): SSE events endpoint (polling every 2 seconds is the live view); Prometheus `/metrics` (structured logs and NFR-16 per-task metrics remain); `/api/audit/verify-chain` endpoint and nightly verification job (`bp-admin verify-audit-chain` CLI remains); per-endpoint rate-limit table (FR-55 login throttle and a 64 KiB request body cap remain); OpenAI `json_object` mode (tool calling remains); near-duplicate-task and recent-identical-task warnings; page replay, a replay RPC, and mid-task resume (NFR-9 is fail-safe); the worker reconcile RPC and reconcile results (NFR-9: the report shows the `outcome_unknown` step with its approved payload and the operator checks the mock app; reconcile was dropped because it wrote unverified IDs into `task_records`, collided with the next task's context, and logged in after a failure).
+
+Open questions: none remaining for the MVP; the "revisit" items above are to be reconsidered before any real third-party SaaS target.
+
+### 2.13 Glossary
+
+| Term | Definition |
+|------|------------|
+| Task | A user-submitted unit of work with a lifecycle state, parameters, steps, approvals, and a verification report. |
+| Step | One iteration of the agent loop: a proposed action, its validation, optional approval, execution, and result. |
+| Typed browser action | A schema-validated command from the closed action vocabulary that the browser worker can execute. |
+| Approval gate | The deterministic policy checkpoint that pauses a task until a human approves a sensitive action. |
+| Sensitive action | An action classified by policy as record-creating or irreversible that requires human approval before execution. |
+| Independent verifier | A component that confirms persisted records through a read-only path and credentials separate from the agent's browser session. |
+| Mock business app | A local, synthetic-data stand-in for a SaaS business application used as the MVP target. |
+| Sanitized snapshot | A DOM/accessibility-tree representation of the page with secrets and unsafe content removed, the only perception the model receives. |
+| Browser worker | The component that runs Playwright, injects credentials, and executes validated actions outside the model's context. |
+| Audit event | An immutable, sequenced record of something that happened during a task. |
+
+---
+
+<!-- New feature sections will be appended here by the prd-writer agent -->
