@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Mock Business App{% endblock %}</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; color: #1d2330; background: #f6f7f9; }
+    header { background: #243b53; color: #fff; padding: .75rem 1.5rem; display: flex; gap: 1.5rem; align-items: center; }
+    header a { color: #fff; text-decoration: none; }
+    main { max-width: 56rem; margin: 1.5rem auto; padding: 0 1rem; }
+    table { border-collapse: collapse; width: 100%; background: #fff; }
+    th, td { border: 1px solid #d5d9e0; padding: .4rem .6rem; text-align: left; }
+    label { display: block; margin-top: .75rem; font-weight: 600; }
+    input[type=text], input[type=password], input[type=email], input[type=search] { padding: .4rem; width: 20rem; max-width: 100%; }
+    button { margin-top: 1rem; padding: .45rem 1rem; }
+    .alert { background: #fde8e8; border: 1px solid #e0a0a0; padding: .5rem .75rem; margin: 1rem 0; }
+    .field-error { color: #a12020; }
+    nav.pager a { margin-right: .75rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Mock Business App</strong>
+    {% if user %}
+    <a href="/app/">Dashboard</a>
+    <a href="/app/customers">Customers</a>
+    <a href="/app/logout">Log out</a>
+    {% endif %}
+  </header>
+  <main>{% block content %}{% endblock %}</main>
+</body>
+</html>

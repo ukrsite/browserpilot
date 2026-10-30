@@ -1,0 +1,281 @@
+[project]
+name = "browserpilot-workspace"
+version = "0.0.0"
+description = "BrowserPilot MVP uv workspace root (not a distributable package)"
+requires-python = ">=3.12,<3.13"
+dependencies = ["browserpilot", "mock-app"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["backend", "mock_app"]
+
+[tool.uv.sources]
+browserpilot = { workspace = true }
+mock-app = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "testcontainers>=4",
+    "respx>=0.21",
+    "hypothesis>=6.100",
+    "import-linter>=2.0",
+    "ruff>=0.7",
+    "mypy>=1.13",
+    "types-pyyaml",
+    "pip-audit>=2.7",
+    "schemathesis>=3.35",
+    "check-jsonschema>=0.29",
+]
+
+# ---------------------------------------------------------------- pytest
+# No marker list and no --strict-markers: tests/fixtures/plugins/tc_marker.py registers the
+# ten markers (unit db con int e2e ui sec flt allows_decoy tc) in pytest_configure.
+# Plugins under tests/fixtures/plugins are auto-loaded by tests/conftest.py.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["frontend", ".venv", "reports"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S108", "S311", "S603", "S607", "S608", "E501"]
+"mock_app/**" = ["E501", "S104"]
+"scripts/**" = ["S603", "S607"]
+
+# ---------------------------------------------------------------- mypy
+# Strict for the pure leaves only (contracts, domain).
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+mypy_path = "backend/src"
+explicit_package_bases = true
+namespace_packages = true
+files = [
+    "backend/src/browserpilot/contracts",
+    "backend/src/browserpilot/domain",
+]
+
+# ---------------------------------------------------------------- import-linter
+# Architecture section 3.1. C10 (settings separation) and C12 (frontend) are enforced by
+# tests / ESLint; C9 and C11 string-level halves are enforced by lint tests (grep), only
+# their import-graph halves are expressible here.
+[tool.importlinter]
+root_packages = ["browserpilot"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+id = "C1a"
+name = "C1 contracts and domain are leaves (internal)"
+type = "forbidden"
+source_modules = ["browserpilot.contracts", "browserpilot.domain"]
+forbidden_modules = [
+    "browserpilot.db",
+    "browserpilot.api",
+    "browserpilot.orchestrator",
+    "browserpilot.providers",
+    "browserpilot.worker",
+    "browserpilot.verifier",
+    "browserpilot.admin",
+    "browserpilot.profiles",
+    "browserpilot.observability",
+]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+id = "C1b"
+name = "C1 contracts and domain import only stdlib and pydantic (external)"
+type = "forbidden"
+source_modules = ["browserpilot.contracts", "browserpilot.domain"]
+forbidden_modules = [
+    "sqlalchemy", "asyncpg", "alembic", "fastapi", "starlette", "uvicorn", "httpx",
+    "anthropic", "openai", "playwright", "argon2", "rfc8785", "structlog", "yaml",
+    "jinja2",
+]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+id = "C1c"
+name = "C1 observability.redaction is a third leaf (stdlib, structlog, domain.redaction_patterns)"
+type = "forbidden"
+source_modules = ["browserpilot.observability"]
+forbidden_modules = [
+    "browserpilot.contracts",
+    "browserpilot.domain",
+    "browserpilot.db",
+    "browserpilot.api",
+    "browserpilot.orchestrator",
+    "browserpilot.providers",
+    "browserpilot.worker",
+    "browserpilot.verifier",
+    "browserpilot.admin",
+    "browserpilot.profiles",
+]
+ignore_imports = [
+    "browserpilot.observability.** -> browserpilot.domain.redaction_patterns",
+]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+id = "C2"
+name = "C2 provider isolation"
+type = "forbidden"
+source_modules = ["browserpilot.providers"]
+forbidden_modules = [
+    "browserpilot.worker",
+    "browserpilot.verifier",
+    "browserpilot.db",
+    "browserpilot.api",
+    "browserpilot.orchestrator",
+]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+id = "C3a"
+name = "C3 only orchestrator.llm.gateway imports the providers package"
+type = "forbidden"
+source_modules = ["browserpilot"]
+forbidden_modules = ["browserpilot.providers"]
+allow_indirect_imports = true
+ignore_imports = [
+    "browserpilot.providers.** -> browserpilot.providers.**",
+    "browserpilot.providers.** -> browserpilot.providers",
+    "browserpilot.providers -> browserpilot.providers.**",
+    "browserpilot.orchestrator.llm.gateway -> browserpilot.providers",
+    "browserpilot.orchestrator.llm.gateway -> browserpilot.providers.**",
+]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+id = "C3b"
+name = "C3 anthropic and openai only inside their adapter modules (external)"
+type = "forbidden"
+source_modules = ["browserpilot"]
+forbidden_modules = ["anthropic", "openai"]
+allow_indirect_imports = true
+ignore_imports = [
+    "browserpilot.providers.anthropic_adapter -> anthropic",
+    "browserpilot.providers.openai_compat_adapter -> openai",
+]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+id = "C4a"
+name = "C4 worker.settings only imported by worker.main and worker.secrets"
+type = "forbidden"
+source_modules = ["browserpilot"]
+forbidden_modules = ["browserpilot.worker.settings"]
+allow_indirect_imports = true
+ignore_imports = [
+    "browserpilot.worker.main -> browserpilot.worker.settings",
+    "browserpilot.worker.secrets -> browserpilot.worker.settings",
+]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+id = "C4b"
+name = "C4 worker.secrets only imported by worker.main"
+type = "forbidden"
+source_modules = ["browserpilot"]
+forbidden_modules = ["browserpilot.worker.secrets"]
+allow_indirect_imports = true
+ignore_imports = [
+    "browserpilot.worker.main -> browserpilot.worker.secrets",
+]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+id = "C5"
+name = "C5 worker isolation"
+type = "forbidden"
+source_modules = ["browserpilot.worker"]
+forbidden_modules = [
+    "browserpilot.db",
+    "browserpilot.orchestrator",
+    "browserpilot.providers",
+    "browserpilot.verifier",
+    "browserpilot.api",
+]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+id = "C6"
+name = "C6 verifier isolation"
+type = "forbidden"
+source_modules = ["browserpilot.verifier"]
+forbidden_modules = [
+    "browserpilot.worker",
+    "browserpilot.providers",
+    "browserpilot.orchestrator",
+    "browserpilot.api",
+]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+id = "C7"
+name = "C7 orchestrator reaches the worker only via contracts.worker_rpc"
+type = "forbidden"
+source_modules = ["browserpilot.orchestrator"]
+forbidden_modules = ["browserpilot.worker"]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+id = "C8"
+name = "C8 API isolation"
+type = "forbidden"
+source_modules = ["browserpilot.api"]
+forbidden_modules = [
+    "browserpilot.worker",
+    "browserpilot.providers",
+    "browserpilot.verifier",
+    "browserpilot.orchestrator",
+]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+id = "C9"
+name = "C9 audit write path: db.audit is never reachable from non-DB layers"
+type = "forbidden"
+source_modules = [
+    "browserpilot.contracts",
+    "browserpilot.domain",
+    "browserpilot.providers",
+    "browserpilot.worker",
+]
+forbidden_modules = ["browserpilot.db.audit"]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+id = "C11"
+name = "C11 raw database drivers only inside browserpilot.db"
+type = "forbidden"
+source_modules = ["browserpilot"]
+forbidden_modules = ["asyncpg", "psycopg", "psycopg2", "sqlite3"]
+allow_indirect_imports = true
+ignore_imports = [
+    "browserpilot.db.** -> asyncpg",
+    "browserpilot.db -> asyncpg",
+]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+id = "C13"
+name = "C13 api and orchestrator do not import the verifier"
+type = "forbidden"
+source_modules = ["browserpilot.api", "browserpilot.orchestrator"]
+forbidden_modules = ["browserpilot.verifier"]
+unmatched_ignore_imports_alerting = "none"

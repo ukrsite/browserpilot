@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Customers{% endblock %}
+{% block content %}
+<h1>Customers</h1>
+<form method="get" action="/app/customers" role="search">
+  <label for="q">Search customers</label>
+  <input type="search" id="q" name="q" value="{{ q }}">
+  <button type="submit">Search</button>
+</form>
+<p><a href="/app/customers/new">New customer</a></p>
+<p>{{ total }} customer{{ "" if total == 1 else "s" }} found (page {{ page }} of {{ pages }}).</p>
+<table>
+  <thead><tr><th>Name</th><th>Email</th></tr></thead>
+  <tbody>
+  {% for c in customers %}
+    <tr><td><a href="/app/customers/{{ c.id }}">{{ c.name }}</a></td><td>{{ c.email or "" }}</td></tr>
+  {% else %}
+    <tr><td colspan="2">No customers found.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<nav class="pager" aria-label="Pagination">
+  {% if page > 1 %}<a href="/app/customers?q={{ q|urlencode }}&amp;page={{ page - 1 }}&amp;page_size={{ page_size }}">Previous</a>{% endif %}
+  {% if page < pages %}<a href="/app/customers?q={{ q|urlencode }}&amp;page={{ page + 1 }}&amp;page_size={{ page_size }}">Next</a>{% endif %}
+</nav>
+{% endblock %}

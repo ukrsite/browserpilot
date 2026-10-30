@@ -1,0 +1,37 @@
+# Test stack override (plan S1): scripted provider, MOCK_APP_MODE=test, no egress for the orchestrator,
+# tracer-edge sidecar, Docker-assigned host ports (no fixed 3000/8081). Used with tests/fixtures/compose-test.env.
+services:
+  orchestrator:
+    networks: !override [control, worker_net]   # egress removed: proves no external network access (NFR-14)
+    volumes:
+      - audit_spool:/var/lib/browserpilot/audit_spool
+      - ./config/profiles.yaml:/config/profiles.yaml:ro
+      - ./tests/fixtures/scripts/tracer_customer.json:/scripts/tracer_customer.json:ro
+    environment:
+      BP_ORCH_PROVIDER: scripted
+      BP_ORCH_SCRIPT_PATH: /scripts/tracer_customer.json
+
+  mock-app:
+    ports: !override
+      - "127.0.0.1::8081"
+    environment:
+      MOCK_APP_MODE: test
+
+  mock-migrate:
+    environment:
+      MOCK_APP_MODE: test
+
+  tracer-edge:
+    image: nginx:1.27-alpine
+    networks: [edge]
+    depends_on:
+      api: { condition: service_healthy }
+    ports:
+      - "127.0.0.1::8080"
+    volumes:
+      - ./tests/fixtures/tracer_edge/nginx.conf:/etc/nginx/nginx.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/edge-health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

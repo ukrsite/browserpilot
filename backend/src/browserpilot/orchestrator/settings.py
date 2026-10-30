@@ -1,0 +1,112 @@
+# ruff: noqa: E501
+"""Orchestrator settings: BP_ORCH_* environment variables (architecture 13.1, C10).
+
+Plain pydantic model read once at startup; every secret is a ``SecretStr``. The model never sees the
+database URL, the worker token or any provider key: the settings object stays inside the process.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+from collections.abc import Mapping
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+PREFIX = "BP_ORCH_"
+
+
+class OrchestratorSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    database_url: SecretStr
+    worker_url: str = "http://browser-worker:9000"
+    worker_rpc_token: SecretStr = SecretStr("")
+    provider: str = "scripted"
+    model: str | None = None
+    script_path: str | None = None
+    anthropic_api_key: SecretStr = SecretStr("")
+    openai_api_key: SecretStr = SecretStr("")
+    profiles_file: str = "/config/profiles.yaml"
+    profile_host_allowlist: str = "mock-app,localhost"
+    instance_label: str | None = None
+    instance_id: str = Field(default_factory=lambda: f"orch-{uuid.uuid4()}")
+    # cadences (seconds); the defaults are the architecture values, tests shorten the polls
+    poll_seconds: float = 1.0
+    heartbeat_seconds: float = 10.0
+    status_seconds: float = 10.0
+    sweeper_seconds: float = 5.0
+    janitor_seconds: float = 30.0
+    keepalive_seconds: float = 60.0
+    worker_timeout_seconds: float = 60.0
+    gateway_backoff_base_seconds: float = 1.0
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> OrchestratorSettings:
+        src = os.environ if env is None else env
+
+        def get(name: str) -> str | None:
+            value = src.get(PREFIX + name)
+            return value if value not in (None, "") else None
+
+        values: dict[str, object] = {}
+        url = get("DATABASE_URL")
+        if url is None:
+            raise ValueError("BP_ORCH_DATABASE_URL is required")
+        values["database_url"] = SecretStr(url)
+        simple = {
+            "WORKER_URL": "worker_url",
+            "PROVIDER": "provider",
+            "MODEL": "model",
+            "SCRIPT_PATH": "script_path",
+            "PROFILES_FILE": "profiles_file",
+            "PROFILE_HOST_ALLOWLIST": "profile_host_allowlist",
+            "INSTANCE_ID": "instance_label",
+        }
+        for env_name, field in simple.items():
+            if (v := get(env_name)) is not None:
+                values[field] = v
+        secrets = {
+            "WORKER_RPC_TOKEN": "worker_rpc_token",
+            "ANTHROPIC_API_KEY": "anthropic_api_key",
+            "OPENAI_API_KEY": "openai_api_key",
+        }
+        for env_name, field in secrets.items():
+            if (v := get(env_name)) is not None:
+                values[field] = SecretStr(v)
+        floats = {
+            "POLL_SECONDS": "poll_seconds",
+            "HEARTBEAT_SECONDS": "heartbeat_seconds",
+            "STATUS_SECONDS": "status_seconds",
+            "SWEEPER_SECONDS": "sweeper_seconds",
+            "JANITOR_SECONDS": "janitor_seconds",
+            "KEEPALIVE_SECONDS": "keepalive_seconds",
+            "WORKER_TIMEOUT_SECONDS": "worker_timeout_seconds",
+            "GATEWAY_BACKOFF_SECONDS": "gateway_backoff_base_seconds",
+        }
+        for env_name, field in floats.items():
+            if (v := get(env_name)) is not None:
+                values[field] = float(v)
+        return cls(**values)  # type: ignore[arg-type]
+
+    @property
+    def provider_config(self) -> dict[str, object]:
+        """Factory arguments for ``providers.registry`` (secrets unwrapped only here)."""
+        return {
+            "script_path": self.script_path,
+            "model": self.model,
+            "anthropic_api_key": self.anthropic_api_key.get_secret_value() or None,
+            "openai_api_key": self.openai_api_key.get_secret_value() or None,
+        }
+
+    @property
+    def provider_secrets(self) -> list[str]:
+        """Provider keys the outbound redactor also scans for."""
+        return [
+            s
+            for s in (
+                self.anthropic_api_key.get_secret_value(),
+                self.openai_api_key.get_secret_value(),
+            )
+            if s
+        ]

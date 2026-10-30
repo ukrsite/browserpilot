@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<h1>Dashboard</h1>
+<p>Signed in as {{ user.username }}.</p>
+<ul>
+  <li><a href="/app/customers">Customers</a></li>
+  <li><a href="/app/customers/new">New customer</a></li>
+</ul>
+{% endblock %}

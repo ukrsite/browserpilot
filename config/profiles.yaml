@@ -1,0 +1,45 @@
+# Browser profiles. Read by api/orchestrator/worker (read-only mount) and `bp-admin sync-profiles`.
+# Origin hosts must be listed in BP_<PROCESS>_PROFILE_HOST_ALLOWLIST (SSRF guard).
+profiles:
+  mock_business_app:
+    display_name: Mock business app
+    origin: http://mock-app:8081
+    allowed_path_prefixes: ["/app/"]
+    login_path: /app/login
+    default_currency: USD
+    credential_ref_names: [mock_app_username, mock_app_password]
+    login_failure_text: Invalid username or password
+    # Non-record POST forms and GET search forms that do not need approval (login, customer search).
+    nonsensitive_form_actions: ["/app/login", "/app/customers"]
+    # Record-creating forms: action path -> record kind (policy rejects out-of-scope creates).
+    record_forms:
+      /app/customers/new: customer
+      /app/jobs/new: job
+      /app/invoices/new: invoice
+    # Deterministic record id extraction from the post-submit URL path (group "id").
+    record_extractors:
+      - { kind: customer, url_path_regex: '^/app/customers/(?P<id>[0-9]+)/?$' }
+      - { kind: job, url_path_regex: '^/app/jobs/(?P<id>[0-9]+)/?$' }
+      - { kind: invoice, url_path_regex: '^/app/invoices/(?P<id>[0-9]+)/?$' }
+    antiforgery_fields: [csrf_token]
+    # action path -> form field name -> TaskParams path (drives the approval param_checks).
+    field_param_map:
+      /app/customers/new: { name: customer.name, email: customer.email }
+      /app/jobs/new: { description: job.description }
+      /app/invoices/new: { amount: invoice.amount, currency: invoice.currency }
+    customer_form:
+      path: /app/customers/new
+      submit_label: Create customer
+      fields:
+        name: { label: Name, param: customer.name }
+        email: { label: Email, param: customer.email }
+    # find_customer pre-step (architecture 5.2a): GET search form, read result rows.
+    customer_search:
+      path: /app/customers
+      query_param: q
+      row_selector: "table tbody tr"
+      name_selector: "td:nth-child(2)"
+      email_selector: "td:nth-child(3)"
+      id_href_regex: '/app/customers/(?P<id>[0-9]+)'
+      max_pages: 5
+    unrecoverable_errors: ["already exists", "duplicate"]

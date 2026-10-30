@@ -1,0 +1,231 @@
+# BrowserPilot backend stack (architecture section 13). `frontend` is added by S8 (docker-compose.ui.yml).
+# Every service has its own `environment:` block and receives only the variables it owns (C10).
+# Secrets come from an untracked .env (template .env.example); docker-compose.test.yml + tests/fixtures/compose-test.env
+# supply synthetic values for the test stack.
+
+x-py-probe: &http-probe-py
+  interval: 3s
+  timeout: 5s
+  retries: 30
+  start_period: 3s
+
+networks:
+  edge: {}                   # host-published front door
+  control: { internal: true }   # api, orchestrator, verifier, postgres
+  egress: {}                 # orchestrator -> model provider only
+  worker_net: { internal: true }   # orchestrator, browser-worker, mock-app
+  verify_net: { internal: true }   # verifier, mock-verify
+  mock_net: { internal: true }     # mock-app, mock-verify, mock-db
+
+volumes:
+  pgdata: {}
+  mockdata: {}
+  audit_spool: {}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    networks: [control]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: browserpilot
+      POSTGRES_BP_OWNER_PASSWORD: ${POSTGRES_BP_OWNER_PASSWORD:?set POSTGRES_BP_OWNER_PASSWORD}
+      POSTGRES_BP_API_PASSWORD: ${POSTGRES_BP_API_PASSWORD:?set POSTGRES_BP_API_PASSWORD}
+      POSTGRES_BP_ORCH_PASSWORD: ${POSTGRES_BP_ORCH_PASSWORD:?set POSTGRES_BP_ORCH_PASSWORD}
+      POSTGRES_BP_VERIFIER_PASSWORD: ${POSTGRES_BP_VERIFIER_PASSWORD:?set POSTGRES_BP_VERIFIER_PASSWORD}
+    healthcheck:
+      # 127.0.0.1: the init-time temporary server listens on the unix socket only
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d browserpilot"]
+      interval: 2s
+      timeout: 5s
+      retries: 40
+
+  migrate:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    command: ["alembic", "-c", "/app/backend/alembic.ini", "upgrade", "head"]
+    networks: [control]
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      BP_MIGRATE_DATABASE_URL: postgresql+asyncpg://bp_owner:${POSTGRES_BP_OWNER_PASSWORD}@postgres:5432/browserpilot
+      BP_MIGRATE_PROFILE_HOST_ALLOWLIST: ${BP_MIGRATE_PROFILE_HOST_ALLOWLIST:-mock-app,localhost}
+
+  api:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    command: ["uvicorn", "browserpilot.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+    networks: [edge, control]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      BP_API_DATABASE_URL: postgresql+asyncpg://bp_api:${POSTGRES_BP_API_PASSWORD}@postgres:5432/browserpilot
+      BP_API_PUBLIC_ORIGIN: ${BP_API_PUBLIC_ORIGIN:-http://localhost:3000}
+      BP_API_COOKIE_SECURE: ${BP_API_COOKIE_SECURE:-false}
+      BP_API_SESSION_IDLE_MINUTES: ${BP_API_SESSION_IDLE_MINUTES:-30}
+      BP_API_SESSION_ABSOLUTE_HOURS: ${BP_API_SESSION_ABSOLUTE_HOURS:-8}
+      BP_API_LOGIN_MAX_FAILURES: ${BP_API_LOGIN_MAX_FAILURES:-5}
+      BP_API_LOGIN_LOCK_MINUTES: ${BP_API_LOGIN_LOCK_MINUTES:-15}
+      BP_API_MAX_STEPS: ${BP_API_MAX_STEPS:-40}
+      BP_API_MAX_WALL_CLOCK_SECONDS: ${BP_API_MAX_WALL_CLOCK_SECONDS:-600}
+      BP_API_MAX_CONSECUTIVE_FAILURES: ${BP_API_MAX_CONSECUTIVE_FAILURES:-3}
+      BP_API_APPROVAL_TIMEOUT_SECONDS: ${BP_API_APPROVAL_TIMEOUT_SECONDS:-1800}
+    healthcheck:
+      <<: *http-probe-py
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+
+  orchestrator:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    command: ["python", "-m", "browserpilot.orchestrator.main"]
+    networks: [control, egress, worker_net]   # no listener, no published or exposed port
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      browser-worker: { condition: service_healthy }
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - audit_spool:/var/lib/browserpilot/audit_spool
+      - ./config/profiles.yaml:/config/profiles.yaml:ro
+    environment:
+      BP_ORCH_DATABASE_URL: postgresql+asyncpg://bp_orch:${POSTGRES_BP_ORCH_PASSWORD}@postgres:5432/browserpilot
+      BP_ORCH_WORKER_URL: http://browser-worker:9000
+      BP_ORCH_WORKER_RPC_TOKEN: ${BP_WORKER_RPC_TOKEN:?set BP_WORKER_RPC_TOKEN}
+      BP_ORCH_PROVIDER: ${BP_ORCH_PROVIDER:-scripted}
+      BP_ORCH_MODEL: ${BP_ORCH_MODEL:-}
+      BP_ORCH_ANTHROPIC_API_KEY: ${BP_ORCH_ANTHROPIC_API_KEY:-}
+      BP_ORCH_OPENAI_API_KEY: ${BP_ORCH_OPENAI_API_KEY:-}
+      BP_ORCH_SCRIPT_PATH: ${BP_ORCH_SCRIPT_PATH:-}
+      BP_ORCH_PROFILES_FILE: /config/profiles.yaml
+      BP_ORCH_PROFILE_HOST_ALLOWLIST: ${BP_ORCH_PROFILE_HOST_ALLOWLIST:-mock-app,localhost}
+      BP_ORCH_POLL_SECONDS: ${BP_ORCH_POLL_SECONDS:-1.0}
+      BP_ORCH_HEARTBEAT_SECONDS: ${BP_ORCH_HEARTBEAT_SECONDS:-10}
+
+  browser-worker:
+    build: { context: ., dockerfile: backend/Dockerfile.worker }
+    command: ["python", "-m", "browserpilot.worker.main"]
+    networks: [worker_net]
+    depends_on:
+      mock-app: { condition: service_healthy }
+    read_only: true
+    tmpfs: [/tmp]
+    shm_size: 512m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    user: "10001:10001"
+    volumes:
+      - ./config/profiles.yaml:/config/profiles.yaml:ro
+    environment:
+      BP_WORKER_RPC_TOKEN: ${BP_WORKER_RPC_TOKEN:?set BP_WORKER_RPC_TOKEN}
+      BP_WORKER_PROFILES_FILE: /config/profiles.yaml
+      BP_WORKER_PROFILE_HOST_ALLOWLIST: ${BP_WORKER_PROFILE_HOST_ALLOWLIST:-mock-app,localhost}
+      BP_WORKER_CONTEXT_IDLE_SECONDS: ${BP_WORKER_CONTEXT_IDLE_SECONDS:-900}
+      BP_WORKER_NO_SANDBOX: "true"   # documented dev fallback: unprivileged container without user namespaces
+      BP_WORKER_SECRET__MOCK_APP_USERNAME: ${MOCK_APP_WORKER_USERNAME:-worker}
+      BP_WORKER_SECRET__MOCK_APP_PASSWORD: ${MOCK_APP_WORKER_PASSWORD:?set MOCK_APP_WORKER_PASSWORD}
+      HOME: /tmp
+    healthcheck:
+      <<: *http-probe-py
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:9000/healthz', timeout=3)"]
+
+  verifier:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    command: ["python", "-m", "browserpilot.verifier.main"]
+    networks: [control, verify_net]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      mock-verify: { condition: service_healthy }
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      BP_VERIFIER_DATABASE_URL: postgresql+asyncpg://bp_verifier:${POSTGRES_BP_VERIFIER_PASSWORD}@postgres:5432/browserpilot
+      BP_VERIFIER_API_KEY: ${BP_VERIFIER_API_KEY:?set BP_VERIFIER_API_KEY}
+      BP_VERIFIER_MOCK_VERIFY_URL: http://mock-verify:8082
+      BP_VERIFIER_FRESHNESS_SKEW_SECONDS: ${BP_VERIFIER_FRESHNESS_SKEW_SECONDS:-5}
+      BP_VERIFIER_POLL_SECONDS: ${BP_VERIFIER_POLL_SECONDS:-1.0}
+
+  mock-db:
+    image: postgres:16-alpine
+    networks: [mock_net]
+    volumes:
+      - mockdata:/var/lib/postgresql/data
+      - ./infra/mock-db/init:/docker-entrypoint-initdb.d:ro
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${MOCK_POSTGRES_PASSWORD:?set MOCK_POSTGRES_PASSWORD}
+      POSTGRES_DB: mockapp
+      MOCK_OWNER_PASSWORD: ${MOCK_OWNER_PASSWORD:?set MOCK_OWNER_PASSWORD}
+      MOCK_RW_PASSWORD: ${MOCK_RW_PASSWORD:?set MOCK_RW_PASSWORD}
+      MOCK_RO_PASSWORD: ${MOCK_RO_PASSWORD:?set MOCK_RO_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d mockapp"]
+      interval: 2s
+      timeout: 5s
+      retries: 40
+
+  mock-migrate:
+    build: { context: ., dockerfile: mock_app/Dockerfile }
+    # prod mode stops at 0002 so the mock_test role and test functions never exist (D-6, TC-24.4)
+    command:
+      - sh
+      - -c
+      - 'if [ "$${MOCK_APP_MODE:-dev}" = "prod" ]; then target=0002; else target=head; fi; exec alembic -c /app/mock_app/alembic.ini upgrade "$$target"'
+    networks: [mock_net]
+    restart: "no"
+    depends_on:
+      mock-db: { condition: service_healthy }
+    environment:
+      MOCK_OWNER_DATABASE_URL: postgresql+asyncpg://mock_owner:${MOCK_OWNER_PASSWORD}@mock-db:5432/mockapp
+      MOCK_APP_MODE: ${MOCK_APP_MODE:-dev}
+      MOCK_TEST_PASSWORD: ${MOCK_TEST_PASSWORD:-}
+      MOCK_APP_SEED_USERNAME: ${MOCK_APP_WORKER_USERNAME:-worker}
+      MOCK_APP_SEED_PASSWORD: ${MOCK_APP_WORKER_PASSWORD:?set MOCK_APP_WORKER_PASSWORD}
+
+  mock-app:
+    build: { context: ., dockerfile: mock_app/Dockerfile }
+    command: ["mock-app-ui"]
+    # edge is required for host port publishing (internal-only networks cannot publish ports)
+    networks: [worker_net, mock_net, edge]
+    ports:
+      - "127.0.0.1:${BP_PORT_MOCK:-8081}:8081"
+    depends_on:
+      mock-migrate: { condition: service_completed_successfully }
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      MOCK_APP_MODE: ${MOCK_APP_MODE:-dev}
+      MOCK_RW_DATABASE_URL: postgresql+asyncpg://mock_rw:${MOCK_RW_PASSWORD}@mock-db:5432/mockapp
+      MOCK_TEST_DATABASE_URL: postgresql+asyncpg://mock_test:${MOCK_TEST_PASSWORD:-unused}@mock-db:5432/mockapp
+      MOCK_TEST_TOKEN: ${MOCK_TEST_TOKEN:-}
+    healthcheck:
+      <<: *http-probe-py
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8081/healthz', timeout=3)"]
+
+  mock-verify:
+    build: { context: ., dockerfile: mock_app/Dockerfile }
+    command: ["mock-app-verify"]
+    networks: [verify_net, mock_net]
+    depends_on:
+      mock-migrate: { condition: service_completed_successfully }
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      MOCK_RO_DATABASE_URL: postgresql+asyncpg://mock_ro:${MOCK_RO_PASSWORD}@mock-db:5432/mockapp
+      MOCK_VERIFY_API_KEY: ${BP_VERIFIER_API_KEY:?set BP_VERIFIER_API_KEY}
+    healthcheck:
+      <<: *http-probe-py
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8082/healthz', timeout=3)"]
