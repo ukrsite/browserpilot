@@ -63,7 +63,7 @@ from browserpilot.domain.approval_payload import (
 )
 from browserpilot.domain.params_rules import match_customers
 from browserpilot.worker.contexts import TaskContext
-from browserpilot.worker.network_guard import ArmedSubmit
+from browserpilot.worker.network_guard import UNVERIFIABLE_HASH, ArmedSubmit
 from browserpilot.worker.sanitizer import Masker, extract_snapshot
 from browserpilot.worker.sanitizer.rules import (
     CREDENTIAL_AUTOCOMPLETE,
@@ -590,8 +590,13 @@ class Executor:
             await self._settle(ctx)
         finally:
             armed = ctx.guard.disarm()
-        if armed is not None and armed.mismatch_hash is not None:
-            return armed.mismatch_hash, None
+        if armed is not None:
+            if armed.mismatch_hash is not None:
+                return armed.mismatch_hash, None
+            if armed.unarmed_write or (armed.matched and not armed.verified):
+                # Fail closed: a write other than the approved one was attempted, or the
+                # approved target was seen without a successful hash check.
+                return UNVERIFIABLE_HASH, None
         if ctx.guard.blocked and not self._on_allowed_page(ctx):
             raise ExecError(
                 "navigation_blocked", "navigation blocked by the network guard", "blocked"

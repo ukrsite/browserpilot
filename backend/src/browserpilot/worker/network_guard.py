@@ -32,7 +32,9 @@ class ArmedSubmit:
     expected_hash: str
     hasher: Callable[[list[tuple[str, str]]], str]
     mismatch_hash: str | None = None
-    matched: bool = False
+    matched: bool = False  # a request for the armed target was seen
+    verified: bool = False  # ... and its hash was computed and equal to the approved one
+    unarmed_write: bool = False  # a non-GET/HEAD request for anything else was aborted
 
 
 @dataclass
@@ -69,12 +71,23 @@ class NetworkGuard:
             await route.abort("blockedbyclient")
             return
         armed = self.armed
-        if armed is not None and self._is_armed_target(armed, request):
-            observed = self._observed_hash(armed, request)
-            armed.matched = True
-            if observed != armed.expected_hash:
-                armed.mismatch_hash = observed
-                self.blocked.append("payload_mismatch")
+        if armed is not None:
+            if self._is_armed_target(armed, request):
+                armed.matched = True
+                try:
+                    observed = self._observed_hash(armed, request)
+                except Exception:  # noqa: BLE001 - fail closed on any canonicalisation error
+                    observed = UNVERIFIABLE_HASH
+                if observed != armed.expected_hash:
+                    armed.mismatch_hash = observed
+                    self.blocked.append("payload_mismatch")
+                    await route.abort("blockedbyclient")
+                    return
+                armed.verified = True
+            elif request.method.upper() not in ("GET", "HEAD"):
+                # Fail closed: while a sensitive submit is armed, no other write may leave.
+                armed.unarmed_write = True
+                self.blocked.append("unarmed_write")
                 await route.abort("blockedbyclient")
                 return
         await route.continue_()

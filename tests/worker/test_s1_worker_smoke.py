@@ -226,6 +226,42 @@ def snapshot_of(rpc: Rpc, task: str) -> dict[str, Any]:
     return snap
 
 
+def approval_hash(task: str, button: str, desc: dict[str, Any], step: str) -> str:
+    t = desc["target"]
+    payload = ApprovalPayload(
+        task_id=task,
+        step_id=step,
+        approval_kind="sensitive_action",
+        action=Click(type="click", target=button),
+        target=PayloadTarget(
+            ref=t["ref"],
+            role=t["role"],
+            name=t["name"],
+            form_id=t["form_id"],
+            submits=PayloadSubmits(**t["submits"]),
+        ),
+        page_path="/app/customers/new",
+        fields=[PayloadField(**f) for f in desc["fields"]],
+        record_kind="customer",
+        profile=PayloadProfile(id="mock_business_app", currency_default="USD"),
+    )
+    return payload_hash(payload)
+
+
+def prepare_create(
+    rpc: Rpc, task: str, stack: Stack, name: str, step: str = "step-9"
+) -> tuple[str, str]:
+    """Log in, fill the create-customer form, describe it; returns (button ref, approved hash)."""
+    login_via_value_ref(rpc, task, stack)
+    res = rpc.execute(task, {"type": "navigate", "url": stack.ui + "/app/customers/new"})
+    res = rpc.execute(
+        task, {"type": "fill", "target": ref_of(res["snapshot"], "input", "Name"), "text": name}
+    )
+    button = ref_of(res["snapshot"], "button", "Create customer")
+    desc = rpc.post(f"/v1/contexts/{task}/describe_submit", {"ref": button})
+    return button, approval_hash(task, button, desc, step)
+
+
 # ------------------------------------------------------------------------------------------------
 
 
@@ -284,25 +320,7 @@ def test_tracer_flow_login_find_describe_execute(rpc: Rpc, task: str, stack: Sta
     assert desc1["target"]["submits"] == {"method": "POST", "action_path": "/app/customers/new"}
 
     def payload_for(desc: dict[str, Any], step: str) -> str:
-        t = desc["target"]
-        payload = ApprovalPayload(
-            task_id=task,
-            step_id=step,
-            approval_kind="sensitive_action",
-            action=Click(type="click", target=button),
-            target=PayloadTarget(
-                ref=t["ref"],
-                role=t["role"],
-                name=t["name"],
-                form_id=t["form_id"],
-                submits=PayloadSubmits(**t["submits"]),
-            ),
-            page_path="/app/customers/new",
-            fields=[PayloadField(**f) for f in desc["fields"]],
-            record_kind="customer",
-            profile=PayloadProfile(id="mock_business_app", currency_default="USD"),
-        )
-        return payload_hash(payload)
+        return approval_hash(task, button, desc, step)
 
     good = payload_for(desc1, "step-9")
     assert payload_for(desc2, "step-9") == good  # describe_submit hash is stable
@@ -325,6 +343,56 @@ def test_tracer_flow_login_find_describe_execute(rpc: Rpc, task: str, stack: Sta
 
     found = rpc.post(f"/v1/contexts/{task}/find_records", beta)
     assert found["count"] == 1 and found["matches"][0]["id"] == effect["id"]
+
+
+def test_approved_create_still_works(rpc: Rpc, task: str, stack: Stack) -> None:
+    button, good = prepare_create(rpc, task, stack, "Gamma Roofing")
+    done = rpc.execute(task, {"type": "click", "target": button}, expected_hash=good, step="step-9")
+    assert done["status"] == "succeeded" and done["record_effect"]["kind"] == "customer", done
+    assert verify_count(stack, "Gamma Roofing")["count"] == 1
+
+
+def test_form_action_swapped_after_describe_is_blocked(
+    rpc: Rpc, worker: ThreadedWorker, task: str, stack: Stack
+) -> None:
+    button, good = prepare_create(rpc, task, stack, "Swap Action Co")
+    ctx = worker.app.state.contexts.get(task)
+    worker.run(
+        lambda: ctx.page.evaluate(
+            "() => { document.querySelector('form[action=\"/app/customers/new\"]')"
+            ".setAttribute('action', '/app/customers/other'); }"
+        )
+    )
+    res = rpc.execute(task, {"type": "click", "target": button}, expected_hash=good, step="step-9")
+    assert res["status"] == "failed" and res["error_class"] == "payload_mismatch", res
+    assert res["record_effect"] is None
+    assert res["payload_mismatch"]["observed_hash"] != good
+    assert "unarmed_write" in ctx.guard.blocked
+    assert verify_count(stack, "Swap Action Co")["count"] == 0
+
+
+def test_extra_write_while_armed_is_blocked(
+    rpc: Rpc, worker: ThreadedWorker, task: str, stack: Stack
+) -> None:
+    button, good = prepare_create(rpc, task, stack, "Extra Write Co")
+    ctx = worker.app.state.contexts.get(task)
+    worker.run(
+        lambda: ctx.page.evaluate(
+            """() => {
+          const b = document.querySelector('form button[type=submit], form input[type=submit]');
+          b.addEventListener('click', (e) => {
+            e.preventDefault();
+            fetch('/app/login', {method: 'POST', body: 'x=1',
+              headers: {'content-type': 'application/x-www-form-urlencoded'}}).catch(() => {});
+          });
+        }"""
+        )
+    )
+    res = rpc.execute(task, {"type": "click", "target": button}, expected_hash=good, step="step-9")
+    assert res["status"] == "failed" and res["error_class"] == "payload_mismatch", res
+    assert res["record_effect"] is None
+    assert "unarmed_write" in ctx.guard.blocked
+    assert verify_count(stack, "Extra Write Co")["count"] == 0
 
 
 def test_credential_misuse_and_stale_refs_are_refused(rpc: Rpc, task: str, stack: Stack) -> None:
@@ -527,3 +595,42 @@ async def test_armed_guard_aborts_a_request_whose_body_differs() -> None:
     route = Route()
     await guard._handle(route, Req())  # type: ignore[arg-type]
     assert route.action == "continue"
+
+
+@pytest.mark.unit
+async def test_armed_guard_aborts_unarmed_writes_but_allows_reads() -> None:
+    from browserpilot.domain.allowlist import Allowlist
+
+    class Req:
+        def __init__(self, method: str, path: str) -> None:
+            self.url = "http://h" + path
+            self.method = method
+            self.headers: dict[str, str] = {}
+            self.post_data = ""
+
+        def is_navigation_request(self) -> bool:
+            return False
+
+    class Route:
+        action = ""
+
+        async def abort(self, _: str) -> None:
+            self.action = "abort"
+
+        async def continue_(self) -> None:
+            self.action = "continue"
+
+    guard = NetworkGuard(Allowlist.build("http://h", ["/app/"]))
+    armed = ArmedSubmit("/app/customers/new", "POST", "a" * 64, lambda pairs: "a" * 64)
+    guard.arm(armed)
+    for method, expect in (
+        ("GET", "continue"),
+        ("HEAD", "continue"),
+        ("POST", "abort"),
+        ("PUT", "abort"),
+        ("DELETE", "abort"),
+    ):
+        route = Route()
+        await guard._handle(route, Req(method, "/app/other"))  # type: ignore[arg-type]
+        assert route.action == expect, method
+    assert armed.unarmed_write and "unarmed_write" in guard.blocked and not armed.matched
