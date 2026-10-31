@@ -27,6 +27,9 @@ class OrchestratorSettings(BaseModel):
     script_path: str | None = None
     anthropic_api_key: SecretStr = SecretStr("")
     openai_api_key: SecretStr = SecretStr("")
+    anthropic_base_url: str | None = None
+    openai_base_url: str | None = None
+    openai_structured_mode: str = "tools"
     profiles_file: str = "/config/profiles.yaml"
     profile_host_allowlist: str = "mock-app,localhost"
     instance_label: str | None = None
@@ -62,6 +65,9 @@ class OrchestratorSettings(BaseModel):
             "PROFILES_FILE": "profiles_file",
             "PROFILE_HOST_ALLOWLIST": "profile_host_allowlist",
             "INSTANCE_ID": "instance_label",
+            "ANTHROPIC_BASE_URL": "anthropic_base_url",
+            "OPENAI_BASE_URL": "openai_base_url",
+            "OPENAI_STRUCTURED_MODE": "openai_structured_mode",
         }
         for env_name, field in simple.items():
             if (v := get(env_name)) is not None:
@@ -97,6 +103,9 @@ class OrchestratorSettings(BaseModel):
             "model": self.model,
             "anthropic_api_key": self.anthropic_api_key.get_secret_value() or None,
             "openai_api_key": self.openai_api_key.get_secret_value() or None,
+            "anthropic_base_url": self.anthropic_base_url,
+            "openai_base_url": self.openai_base_url,
+            "openai_structured_mode": self.openai_structured_mode,
         }
 
     @property

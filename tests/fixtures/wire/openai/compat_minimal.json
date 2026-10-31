@@ -1,0 +1,58 @@
+{
+  "_meta": {
+    "sdk": "openai",
+    "wire": "chat.completions",
+    "sdk_major": 3,
+    "shape": "chat.completions.v1"
+  },
+  "name": "compat_minimal",
+  "purpose": "next_action",
+  "http": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "object": "chat.completion",
+      "model": "local-llm",
+      "unknown_vendor_field": {
+        "x": 1
+      },
+      "choices": [
+        {
+          "index": 0,
+          "logprobs": null,
+          "vendor_extra": true,
+          "message": {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_1",
+                "type": "function",
+                "function": {
+                  "name": "propose_action",
+                  "arguments": "{\"action\": {\"type\": \"read_snapshot\"}}"
+                }
+              }
+            ],
+            "reasoning": "hidden"
+          },
+          "finish_reason": "tool_calls"
+        }
+      ]
+    }
+  },
+  "mode": "tools",
+  "expect": {
+    "parsed": {
+      "action": {
+        "type": "read_snapshot"
+      }
+    },
+    "raw_text": null,
+    "stop_reason": "tool_use",
+    "usage": null,
+    "model": "test-model",
+    "model_version": "local-llm",
+    "provider_request_id": null
+  }
+}

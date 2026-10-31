@@ -1,0 +1,58 @@
+{
+  "_meta": {
+    "sdk": "anthropic",
+    "wire": "messages",
+    "sdk_major": 2,
+    "shape": "messages.v1"
+  },
+  "name": "extract_params_success",
+  "purpose": "param_extraction",
+  "http": {
+    "status": 200,
+    "headers": {
+      "request-id": "req_anth_1"
+    },
+    "body": {
+      "id": "msg_01ABC",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude-test-1-20260101",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "toolu_01",
+          "name": "extract_params",
+          "input": {
+            "requested_scope": "customer",
+            "customer": {
+              "name": "Beta Heating"
+            }
+          }
+        }
+      ],
+      "stop_reason": "tool_use",
+      "stop_sequence": null,
+      "usage": {
+        "input_tokens": 123,
+        "output_tokens": 45
+      }
+    }
+  },
+  "expect": {
+    "parsed": {
+      "requested_scope": "customer",
+      "customer": {
+        "name": "Beta Heating"
+      }
+    },
+    "raw_text": null,
+    "stop_reason": "tool_use",
+    "usage": {
+      "input_tokens": 123,
+      "output_tokens": 45
+    },
+    "model": "test-model",
+    "model_version": "claude-test-1-20260101",
+    "provider_request_id": "req_anth_1"
+  }
+}

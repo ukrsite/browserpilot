@@ -1,0 +1,46 @@
+{
+  "_meta": {
+    "sdk": "anthropic",
+    "wire": "messages",
+    "sdk_major": 2,
+    "shape": "messages.v1"
+  },
+  "name": "stop_sequence",
+  "purpose": "next_action",
+  "http": {
+    "status": 200,
+    "headers": {
+      "request-id": "req_anth_1"
+    },
+    "body": {
+      "id": "msg_01ABC",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude-test-1-20260101",
+      "content": [
+        {
+          "type": "text",
+          "text": "x"
+        }
+      ],
+      "stop_reason": "stop_sequence",
+      "stop_sequence": null,
+      "usage": {
+        "input_tokens": 123,
+        "output_tokens": 45
+      }
+    }
+  },
+  "expect": {
+    "parsed": null,
+    "raw_text": "x",
+    "stop_reason": "other",
+    "usage": {
+      "input_tokens": 123,
+      "output_tokens": 45
+    },
+    "model": "test-model",
+    "model_version": "claude-test-1-20260101",
+    "provider_request_id": "req_anth_1"
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "_meta": {
+    "sdk": "anthropic",
+    "wire": "messages",
+    "sdk_major": 2,
+    "shape": "messages.v1"
+  },
+  "name": "no_usage",
+  "purpose": "next_action",
+  "http": {
+    "status": 200,
+    "headers": {
+      "request-id": "req_anth_1"
+    },
+    "body": {
+      "id": "msg_01ABC",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude-test-1-20260101",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "toolu_01",
+          "name": "propose_action",
+          "input": {
+            "action": {
+              "type": "read_snapshot"
+            }
+          }
+        }
+      ],
+      "stop_reason": "tool_use",
+      "stop_sequence": null
+    }
+  },
+  "expect": {
+    "parsed": {
+      "action": {
+        "type": "read_snapshot"
+      }
+    },
+    "raw_text": null,
+    "stop_reason": "tool_use",
+    "usage": null,
+    "model": "test-model",
+    "model_version": "claude-test-1-20260101",
+    "provider_request_id": "req_anth_1"
+  }
+}

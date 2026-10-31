@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from email.parser import BytesParser
+from email.policy import HTTP as _EMAIL_HTTP_POLICY  # noqa: N811
 from typing import Any, Literal
+from urllib.parse import parse_qsl
 
 from pydantic import BaseModel, ConfigDict
 
@@ -98,6 +102,9 @@ def _field_dict(f: PayloadField) -> dict[str, Any]:
     return d
 
 
+_MAX_SAFE_INT = 2**53 - 1
+
+
 def _jcs(value: Any, out: list[str]) -> None:
     if value is None:
         out.append("null")
@@ -108,6 +115,8 @@ def _jcs(value: Any, out: list[str]) -> None:
     elif isinstance(value, str):
         out.append(json.dumps(value, ensure_ascii=False))
     elif isinstance(value, int):
+        if abs(value) > _MAX_SAFE_INT:  # outside the IEEE-754 safe domain RFC 8785 numbers live in
+            raise TypeError("integer outside the RFC 8785 safe domain")
         out.append(str(value))
     elif isinstance(value, list | tuple):
         out.append("[")
@@ -153,3 +162,88 @@ def display_dict(payload: ApprovalPayload) -> dict[str, Any]:
     if payload.target is not None and payload.target.form_id is not None:
         d["target"]["form_id"] = payload.target.form_id
     return d
+
+
+# --- field construction and the shared body canonicaliser ---------------------------------------
+
+
+@dataclass(frozen=True)
+class FieldMeta:
+    """Per-field facts the browser knows and the wire body does not."""
+
+    label: str
+    type: str = "text"
+    hidden: bool = False
+
+
+def fields_from_pairs(
+    pairs: Iterable[tuple[str, str]],
+    *,
+    antiforgery: Collection[str] = (),
+    meta: Mapping[str, FieldMeta] | None = None,
+    mask: Callable[[str], str] | None = None,
+) -> list[PayloadField]:
+    """``PayloadField`` list for ``(name, value)`` pairs, in submission order.
+
+    Profile-declared anti-forgery fields are hashed by presence only (``value=None, present=True``):
+    a rotated token leaves the hash unchanged, a removed one changes it. ``mask`` is applied to
+    every name and value that is hashed (the worker passes its secret masker).
+    """
+    anti = set(antiforgery)
+    known = meta or {}
+    apply = mask or (lambda s: s)
+    out: list[PayloadField] = []
+    for name, value in pairs:
+        info = known.get(name)
+        if name in anti:
+            out.append(
+                PayloadField(
+                    name=apply(name),
+                    label=info.label if info else name,
+                    type=info.type if info else "hidden",
+                    hidden=info.hidden if info else True,
+                    value=None,
+                    present=True,
+                )
+            )
+            continue
+        out.append(
+            PayloadField(
+                name=apply(name),
+                label=info.label if info else name,
+                type=info.type if info else "text",
+                hidden=info.hidden if info else False,
+                value=apply(value),
+            )
+        )
+    return out
+
+
+def parse_form_body(content_type: str, body: bytes) -> list[tuple[str, str]] | None:
+    """``(name, value)`` pairs of a form-urlencoded or multipart/form-data body, in order.
+
+    The one parser the network guard and the worker share, so both body encodings canonicalise to
+    the same ``fields[]`` and therefore the same hash. Anything unverifiable (other types, file
+    parts, a missing boundary) returns ``None`` and the caller fails closed.
+    """
+    main = content_type.split(";", 1)[0].strip().lower()
+    if main == "application/x-www-form-urlencoded":
+        return parse_qsl(body.decode("utf-8", "replace"), keep_blank_values=True)
+    if main != "multipart/form-data" or "boundary=" not in content_type.lower():
+        return None
+    message = BytesParser(policy=_EMAIL_HTTP_POLICY).parsebytes(
+        b"Content-Type: " + content_type.encode("latin-1", "replace") + b"\r\n\r\n" + body
+    )
+    if not message.is_multipart():
+        return None
+    pairs: list[tuple[str, str]] = []
+    for part in message.iter_parts():
+        disposition = part.get_content_disposition()
+        name = part.get_param("name", header="content-disposition")
+        if disposition != "form-data" or not isinstance(name, str) or part.get_filename():
+            return None
+        payload = part.get_payload(decode=True)
+        if not isinstance(payload, bytes):
+            return None
+        pairs.append((name, payload.decode(part.get_content_charset() or "utf-8", "replace")))
+    return pairs

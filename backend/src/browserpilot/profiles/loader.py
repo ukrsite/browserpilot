@@ -6,6 +6,7 @@ pyyaml is imported only here: ``contracts`` stays free of it (C1).
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -16,7 +17,7 @@ import yaml
 from pydantic import ValidationError
 
 from browserpilot.contracts.profiles import BrowserProfile
-from browserpilot.domain.allowlist import host_in_allowlist, split_origin
+from browserpilot.domain.allowlist import host_in_allowlist, normalize_path, split_origin
 
 _PREFIX_RE = re.compile(r"^/([A-Za-z0-9_.-]+/)*$")
 
@@ -34,6 +35,26 @@ def profile_config_sha256(profile: BrowserProfile) -> str:
     return hashlib.sha256(rfc8785.dumps(profile.model_dump(mode="json"))).hexdigest()
 
 
+def _blocked_ip_literal(host: str) -> bool:
+    """True when a bare IP literal points at loopback, link-local (metadata) or reserved space.
+
+    The process host allowlist is a name check; these addresses are refused structurally so a
+    profile can never retarget the worker at link-local metadata endpoints by being allowlisted
+    under its IP.
+    """
+    try:
+        addr = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False  # a hostname, not an IP literal — the allowlist decides
+    return bool(
+        addr.is_loopback
+        or addr.is_link_local
+        or addr.is_unspecified
+        or addr.is_multicast
+        or addr.is_reserved
+    )
+
+
 def validate_profile(profile: BrowserProfile, allowed_hosts: Iterable[str]) -> None:
     """Raise ProfileError unless origin, prefixes and login path are safe."""
     parsed = split_origin(profile.origin)
@@ -41,6 +62,10 @@ def validate_profile(profile: BrowserProfile, allowed_hosts: Iterable[str]) -> N
         raise ProfileError(
             f"profile {profile.id}: origin must be a bare http(s) origin without userinfo"
         )
+    if not 1 <= parsed[2] <= 65535:
+        raise ProfileError(f"profile {profile.id}: origin has an out-of-range port")
+    if _blocked_ip_literal(parsed[1]):
+        raise ProfileError(f"profile {profile.id}: origin host is a non-routable IP literal")
     if not host_in_allowlist(parsed[1], frozenset(allowed_hosts)):
         raise ProfileError(f"profile {profile.id}: host {parsed[1]!r} is not in the host allowlist")
     for prefix in profile.allowed_path_prefixes:
@@ -53,6 +78,37 @@ def validate_profile(profile: BrowserProfile, allowed_hosts: Iterable[str]) -> N
             raise ProfileError(
                 f"profile {profile.id}: form path {path!r} is outside the allowed prefixes"
             )
+
+
+def canonicalise_form_paths(profile: BrowserProfile) -> BrowserProfile:
+    """Return the profile with every form path stored in normalised form.
+
+    Policy and the worker compare page-supplied action paths against these keys; keeping them
+    canonical at load time means one page-supplied spelling per form path. An unnormalisable
+    path (percent-encoded traversal, non-absolute) makes the profile invalid, never ignored.
+    """
+    def canon(raw: str, label: str) -> str:
+        norm = normalize_path(raw)
+        if norm is None:
+            raise ProfileError(f"profile {profile.id}: {label} path {raw!r} is not normalisable")
+        return (norm.rstrip("/") or "/") if len(norm) > 1 else norm
+
+    forms: dict[str, Any] = {}
+    for path, kind in profile.record_forms.items():
+        norm = canon(path, "record_form")
+        if norm in forms:
+            raise ProfileError(
+                f"profile {profile.id}: record_form paths collide after normalisation"
+            )
+        forms[norm] = kind
+    nonsensitive: list[str] = []
+    for path in profile.nonsensitive_form_actions:
+        norm = canon(path, "nonsensitive_form_actions")
+        if norm not in nonsensitive:
+            nonsensitive.append(norm)
+    return profile.model_copy(
+        update={"record_forms": forms, "nonsensitive_form_actions": nonsensitive}
+    )
 
 
 def parse_profiles(text: str, allowed_hosts: Iterable[str]) -> dict[str, BrowserProfile]:
@@ -76,6 +132,7 @@ def parse_profiles(text: str, allowed_hosts: Iterable[str]) -> dict[str, Browser
             profile = BrowserProfile.model_validate({**body, "id": pid})
         except ValidationError as exc:
             raise ProfileError(f"profile {pid!r} is invalid: {exc.error_count()} error(s)") from exc
+        profile = canonicalise_form_paths(profile)
         validate_profile(profile, allowed)
         out[profile.id] = profile
     return out

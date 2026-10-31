@@ -23,6 +23,7 @@ from browserpilot.contracts.actions import (
     Select,
     WaitFor,
 )
+from browserpilot.contracts.reasons import FailureReason
 from browserpilot.contracts.snapshot import InputNode, SanitizedSnapshot, SelectNode, parse_ref
 from browserpilot.domain.allowlist import Allowlist
 
@@ -315,3 +316,77 @@ def redact_action_for_storage(
         if node is None or (isinstance(node, InputNode) and node.credential):
             data["text"] = REDACTED
     return data
+
+
+# --- response classification (architecture 9.1, API contracts 10.1; TC-P.28) ---------------------
+
+NextActionKind = Literal["provider_error", "step", "plan_exhausted", "unparseable"]
+
+
+@dataclass(frozen=True)
+class NextActionClassification:
+    """What the loop does with one ``next_action`` response."""
+
+    kind: NextActionKind
+    failure_code: FailureReason | None
+    creates_step: bool
+    counts_toward_limits: bool
+
+
+def classify_next_action_response(
+    *,
+    provider_error: bool,
+    refusal: bool,
+    parsed: Mapping[str, Any] | None,
+    stop_reason: str | None,
+) -> NextActionClassification:
+    """Apply the rules in this order, first match wins:
+
+    1. a provider error after retries: ``MODEL_PROVIDER_ERROR``, no step;
+    2. a structured action is present (``parsed`` is an object): one step, valid or invalid later
+       (malformed arguments and multiple actions are invalid steps, never a provider error);
+    3. no structured action and ``stop_reason == end_turn`` (empty body or not): ``PLAN_EXHAUSTED``,
+       no step, not counted;
+    4. no structured action with ``length`` or ``other``, or an explicit refusal: an ``unparseable``
+       invalid step that counts toward the limits.
+    """
+    if provider_error:
+        return NextActionClassification(
+            "provider_error", FailureReason.MODEL_PROVIDER_ERROR, False, False
+        )
+    if parsed is not None:
+        return NextActionClassification("step", None, True, False)
+    if stop_reason == "end_turn" and not refusal:
+        return NextActionClassification(
+            "plan_exhausted", FailureReason.PLAN_EXHAUSTED, False, False
+        )
+    return NextActionClassification("unparseable", None, True, True)
+
+
+@dataclass(frozen=True)
+class ExtractionClassification:
+    action: Literal["accept", "retry", "fail"]
+    failure_code: FailureReason | None
+
+
+def classify_param_extraction_response(
+    *,
+    provider_error: bool,
+    refusal: bool,
+    parsed: Mapping[str, Any] | None,
+    schema_valid: bool,
+    attempts_used: int,
+    max_attempts: int = 3,
+) -> ExtractionClassification:
+    """Param-extraction outcome (architecture 5.3): a provider error is final at once, a refusal
+    fails ``UNSUPPORTED_REQUEST`` immediately, an empty or schema-invalid extraction is retried
+    within the intake attempts and then fails ``INSUFFICIENT_TASK_DETAILS``."""
+    if provider_error:
+        return ExtractionClassification("fail", FailureReason.MODEL_PROVIDER_ERROR)
+    if refusal:
+        return ExtractionClassification("fail", FailureReason.UNSUPPORTED_REQUEST)
+    if parsed is not None and schema_valid:
+        return ExtractionClassification("accept", None)
+    if attempts_used >= max_attempts:
+        return ExtractionClassification("fail", FailureReason.INSUFFICIENT_TASK_DETAILS)
+    return ExtractionClassification("retry", None)

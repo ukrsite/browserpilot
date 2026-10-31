@@ -1,0 +1,35 @@
+{
+  "_meta": {
+    "sdk": "anthropic",
+    "wire": "messages",
+    "sdk_major": 2,
+    "shape": "messages.v1"
+  },
+  "name": "refusal_block",
+  "purpose": "next_action",
+  "http": {
+    "status": 200,
+    "headers": {
+      "request-id": "req_anth_1"
+    },
+    "body": {
+      "id": "msg_01ABC",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude-test-1-20260101",
+      "content": [
+        {
+          "type": "refusal",
+          "text": "no"
+        }
+      ],
+      "stop_reason": "end_turn",
+      "stop_sequence": null,
+      "usage": {
+        "input_tokens": 123,
+        "output_tokens": 45
+      }
+    }
+  },
+  "expect_error": "ProviderRefusal"
+}
