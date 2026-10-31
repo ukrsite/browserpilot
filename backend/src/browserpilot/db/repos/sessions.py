@@ -8,13 +8,12 @@ Only the SHA-256 of the cookie token and of the CSRF token is stored; callers pa
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from browserpilot.db.models import LoginThrottle, Session
+from browserpilot.db.models import Session
 
 
 def _m(row) -> dict[str, Any] | None:  # noqa: ANN001
@@ -105,52 +104,14 @@ async def purge_expired(conn: AsyncConnection) -> int:
     return r.rowcount
 
 
-# ------------------------------------------------------------------ login throttle (UC-1-E1, UC-1-EC1)
+# ------------------------------------------------------------------ login throttle (S2 split: repos/login_throttle.py)
 
+# The throttle functions live in their own module since S2 (one repository per table); the re-exports keep the
+# sessions-scoped call sites of the S1 smoke working unchanged.
+from browserpilot.db.repos import login_throttle as _login_throttle  # noqa: E402
 
-async def throttle_get(conn: AsyncConnection, username_key: str) -> dict[str, Any] | None:
-    r = await conn.execute(
-        sa.select(*LoginThrottle.__table__.columns).where(
-            LoginThrottle.username_key == username_key
-        )
-    )
-    return _m(r.mappings().first())
-
-
-async def throttle_is_locked(conn: AsyncConnection, username_key: str) -> bool:
-    r = await conn.execute(
-        sa.select(sa.literal(1)).where(
-            LoginThrottle.username_key == username_key, LoginThrottle.locked_until > sa.func.now()
-        )
-    )
-    return r.first() is not None
-
-
-async def throttle_record_failure(
-    conn: AsyncConnection, username_key: str, *, max_failures: int, lock_minutes: int
-) -> datetime | None:
-    """Count one failure (keyed by the submitted name whether or not it exists); lock at max_failures. Returns locked_until."""
-    r = await conn.execute(
-        sa.text(
-            "INSERT INTO login_throttle (username_key, failed_count, updated_at) VALUES (:k, 1, now()) "
-            "ON CONFLICT (username_key) DO UPDATE SET failed_count = login_throttle.failed_count + 1, updated_at = now(), "
-            "  locked_until = CASE WHEN login_throttle.failed_count + 1 >= :mx "
-            "                      THEN now() + make_interval(mins => :lock) ELSE login_throttle.locked_until END "
-            "RETURNING locked_until"
-        ),
-        {"k": username_key, "mx": max_failures, "lock": lock_minutes},
-    )
-    return r.scalar_one()
-
-
-async def throttle_clear(conn: AsyncConnection, username_key: str) -> None:
-    await conn.execute(sa.delete(LoginThrottle).where(LoginThrottle.username_key == username_key))
-
-
-async def throttle_purge_idle(conn: AsyncConnection) -> int:
-    r = await conn.execute(
-        sa.delete(LoginThrottle).where(
-            LoginThrottle.updated_at < sa.func.now() - sa.text("interval '24 hours'")
-        )
-    )
-    return r.rowcount
+throttle_get = _login_throttle.get
+throttle_is_locked = _login_throttle.is_locked
+throttle_record_failure = _login_throttle.record_failure
+throttle_clear = _login_throttle.clear
+throttle_purge_idle = _login_throttle.purge_idle

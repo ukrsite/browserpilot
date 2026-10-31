@@ -112,11 +112,11 @@ BEGIN
     END IF;
     -- N1: APPROVAL_REJECTED / APPROVAL_EXPIRED on AWAITING_APPROVAL -> FAILED only inside approval_decide / approval_expire (bp_owner); bp_orch cannot fake them
     IF OLD.status = 'AWAITING_APPROVAL' AND NEW.status = 'FAILED'
-       AND NEW.failure_reason IN ('APPROVAL_REJECTED','APPROVAL_EXPIRED') AND current_user <> 'bp_owner' THEN
+       AND NEW.failure_reason IN ('APPROVAL_REJECTED','APPROVAL_EXPIRED') AND (current_user <> 'bp_owner' OR session_user = 'bp_owner') THEN
       RAISE EXCEPTION 'approval outcomes are set only by approval_decide / approval_expire' USING ERRCODE = 'insufficient_privilege';
     END IF;
     -- AWAITING_APPROVAL -> RUNNING only inside approval_decide (SECURITY DEFINER, owned by bp_owner)
-    IF OLD.status = 'AWAITING_APPROVAL' AND NEW.status = 'RUNNING' AND current_user <> 'bp_owner' THEN
+    IF OLD.status = 'AWAITING_APPROVAL' AND NEW.status = 'RUNNING' AND (current_user <> 'bp_owner' OR session_user = 'bp_owner') THEN
       RAISE EXCEPTION 'only approval_decide may move an AWAITING_APPROVAL task back to RUNNING' USING ERRCODE = 'insufficient_privilege';
     END IF;
     IF OLD.status = 'RUNNING' AND NEW.status = 'VERIFYING' THEN NEW.verifying_started_at := now(); END IF;
@@ -135,6 +135,7 @@ CREATE FUNCTION tasks_no_delete() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION 'tasks are never deleted' USING ERRCODE = 'insufficient_privilege'; END $$;
 CREATE TRIGGER tasks_no_delete_trg BEFORE DELETE OR TRUNCATE ON tasks
   FOR EACH STATEMENT EXECUTE FUNCTION tasks_no_delete();
+ALTER TABLE tasks ENABLE ALWAYS TRIGGER tasks_no_delete_trg;   -- S2: survives session_replication_role = replica (TC-25.2)
 
 -- B2: a task can only be born as a fresh PENDING row; no role can insert a pre-succeeded or pre-failed task
 CREATE FUNCTION tasks_insert_guard() RETURNS trigger LANGUAGE plpgsql
@@ -195,6 +196,7 @@ CREATE TRIGGER task_records_guard_trg BEFORE INSERT OR UPDATE OR DELETE ON task_
 ALTER TABLE task_records ENABLE ALWAYS TRIGGER task_records_guard_trg;
 CREATE TRIGGER task_records_no_truncate_trg BEFORE TRUNCATE ON task_records
   FOR EACH STATEMENT EXECUTE FUNCTION task_records_guard();
+ALTER TABLE task_records ENABLE ALWAYS TRIGGER task_records_no_truncate_trg;
 
 CREATE FUNCTION approvals_guard() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog, pg_temp AS $$
@@ -224,7 +226,7 @@ BEGIN
     IF NEW.status <> 'pending' THEN
       -- B1: leaving 'pending' is possible only inside the SECURITY DEFINER functions below
       -- (owned by bp_owner); bp_api and bp_orch have no UPDATE grant on status or decided_*
-      IF current_user <> 'bp_owner' THEN
+      IF current_user <> 'bp_owner' OR session_user = 'bp_owner' THEN
         RAISE EXCEPTION 'approval status changes only through approval_decide, approval_expire, approval_cancel_pending'
           USING ERRCODE = 'insufficient_privilege';
       END IF;

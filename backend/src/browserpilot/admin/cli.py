@@ -3,11 +3,13 @@
 
 Runs as the schema owner `bp_owner` through BP_MIGRATE_DATABASE_URL; never used by a running service.
 
-  bp-admin create-user <username> --role operator|auditor [--password-stdin]
+  bp-admin create-user <username> --role operator|auditor [--disabled] [--password-stdin]
+  bp-admin sync-profiles [--file <path>]            upsert config/profiles.yaml into browser_profiles (SSRF-guarded),
+                                                    audited as system.profiles_synced on the system chain
   bp-admin verify-audit-chain [--chain <uuid>]      exit 0 when every chain verifies, 1 on any break, 2 on usage/connect error
 
 The password is read from stdin or a no-echo prompt, never from argv (process lists), hashed with argon2id, and only
-the encoded hash reaches SQL. `sync-profiles` arrives in S2.
+the encoded hash reaches SQL.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import getpass
+import json
 import os
 import sys
 import uuid
@@ -25,7 +28,10 @@ from sqlalchemy.dialects import postgresql as pg
 from sqlalchemy.exc import DBAPIError
 
 from browserpilot.db.engine import make_engine
+from browserpilot.db.models import SYSTEM_CHAIN_ID
+from browserpilot.db.repos import profiles as profiles_repo
 from browserpilot.db.repos import users as users_repo
+from browserpilot.profiles.loader import load_profiles, parse_host_allowlist
 
 ENV_URL = "BP_MIGRATE_DATABASE_URL"
 MIN_PASSWORD_LEN = 12
@@ -43,11 +49,38 @@ def hash_password(password: str) -> str:
     return PasswordHasher().hash(password)
 
 
-async def create_user(username: str, role: str, password: str) -> uuid.UUID:
+async def create_user(username: str, role: str, password: str, *, disabled: bool = False) -> uuid.UUID:
     engine = _engine()
     try:
         async with engine.begin() as conn:
-            return await users_repo.create_user(conn, username, hash_password(password), role)
+            return await users_repo.create_user(conn, username, hash_password(password), role, disabled=disabled)
+    finally:
+        await engine.dispose()
+
+
+async def sync_profiles(path: str, allowlist: str) -> dict[str, str]:
+    """Upsert every profile from the YAML into browser_profiles; one ``system.profiles_synced`` audit event.
+
+    The loader applies the SSRF guard (origin host must be in ``BP_MIGRATE_PROFILE_HOST_ALLOWLIST``); a bad
+    file or host raises before any write. Idempotent: re-running with unchanged content only re-beats the audit.
+    """
+    profiles = load_profiles(path, parse_host_allowlist(allowlist))
+    engine = _engine()
+    try:
+        async with engine.begin() as conn:
+            for profile in profiles.values():
+                await profiles_repo.upsert(conn, profile)
+            synced = {pid: p_sha for pid, p_sha in (await profiles_repo.all_ids(conn)).items()}
+            await conn.execute(
+                sa.text(
+                    "SELECT audit_write(:chain, NULL, NULL, 'system'::public.actor_type,"
+                    " 'system.profiles_synced'::public.audit_event_type, CAST(:payload AS jsonb), NULL)"
+                ).bindparams(
+                    sa.bindparam("chain", SYSTEM_CHAIN_ID, type_=pg.UUID(as_uuid=True)),
+                    sa.bindparam("payload", json.dumps({"profiles": synced, "count": len(synced)})),
+                )
+            )
+            return synced
     finally:
         await engine.dispose()
 
@@ -124,6 +157,15 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="read the password from the first line of stdin",
     )
+    cu.add_argument("--disabled", action="store_true", help="create the account disabled (G-25 fixtures)")
+    sp = sub.add_parser(
+        "sync-profiles", help="upsert config/profiles.yaml into browser_profiles (idempotent)"
+    )
+    sp.add_argument(
+        "--file",
+        default=os.environ.get("BP_MIGRATE_PROFILES_FILE", "config/profiles.yaml"),
+        help="profiles YAML path (default: $BP_MIGRATE_PROFILES_FILE or config/profiles.yaml)",
+    )
     va = sub.add_parser(
         "verify-audit-chain", help="recompute every audit hash chain; print each chain head"
     )
@@ -133,8 +175,17 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "create-user":
             password = _read_password(args.password_stdin)
-            uid = asyncio.run(create_user(args.username, args.role, password))
+            uid = asyncio.run(create_user(args.username, args.role, password, disabled=args.disabled))
             print(f"created user {args.username} ({args.role}) id={uid}")
+            return 0
+        if args.cmd == "sync-profiles":
+            allow = os.environ.get("BP_MIGRATE_PROFILE_HOST_ALLOWLIST", "mock-app,localhost")
+            try:
+                synced = asyncio.run(sync_profiles(args.file, allow))
+            except ValueError as exc:  # ProfileError subclasses it
+                print(f"bp-admin: {exc}", file=sys.stderr)
+                return 2
+            print(f"synced {len(synced)} profile(s): " + ", ".join(f"{k}@{v[:8]}" for k, v in sorted(synced.items())))
             return 0
         ok, results = asyncio.run(verify_audit_chains(args.chain))
         for r in results:
