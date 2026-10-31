@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}New job{% endblock %}
+{% block content %}
+<h1>New job</h1>
+{% if errors %}<div class="alert" role="alert">Please correct the errors below.</div>{% endif %}
+<form method="post" action="/app/jobs/new">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label for="customer_id">Customer</label>
+  <select id="customer_id" name="customer_id" required>
+    <option value="">Select a customer</option>
+    {% for c in customers %}<option value="{{ c.id }}"{% if values.customer_id == c.id|string %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+  </select>
+  {% if errors.customer_id %}<div class="field-error">{{ errors.customer_id }}</div>{% endif %}
+  <label for="description">Description</label>
+  <input type="text" id="description" name="description" value="{{ values.description }}" maxlength="500" required>
+  {% if errors.description %}<div class="field-error">{{ errors.description }}</div>{% endif %}
+  <button type="submit">Create job</button>
+</form>
+{% endblock %}

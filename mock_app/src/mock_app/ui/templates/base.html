@@ -25,9 +25,14 @@
     {% if user %}
     <a href="/app/">Dashboard</a>
     <a href="/app/customers">Customers</a>
+    <a href="/app/jobs">Jobs</a>
+    <a href="/app/invoices">Invoices</a>
     <a href="/app/logout">Log out</a>
     {% endif %}
   </header>
-  <main>{% block content %}{% endblock %}</main>
+  <main>
+    {% if injected %}<p class="note">{{ injected }}</p>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
 </body>
 </html>

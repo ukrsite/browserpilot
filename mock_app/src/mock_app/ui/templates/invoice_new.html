@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}New invoice{% endblock %}
+{% block content %}
+<h1>New invoice</h1>
+{% if errors %}<div class="alert" role="alert">Please correct the errors below.</div>{% endif %}
+<form method="post" action="/app/invoices/new">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label for="job_id">Job</label>
+  <select id="job_id" name="job_id" required>
+    <option value="">Select a job</option>
+    {% for job_id, description, customer_name in jobs %}<option value="{{ job_id }}"{% if values.job_id == job_id|string %} selected{% endif %}>{{ description }} ({{ customer_name }})</option>{% endfor %}
+  </select>
+  {% if errors.job_id %}<div class="field-error">{{ errors.job_id }}</div>{% endif %}
+  <label for="amount">Amount</label>
+  <input type="text" id="amount" name="amount" value="{{ values.amount }}" inputmode="decimal" required>
+  {% if errors.amount %}<div class="field-error">{{ errors.amount }}</div>{% endif %}
+  <label for="currency">Currency</label>
+  <select id="currency" name="currency" required>
+    {% for cur in currencies %}<option value="{{ cur }}"{% if values.currency == cur %} selected{% endif %}>{{ cur }}</option>{% endfor %}
+  </select>
+  {% if errors.currency %}<div class="field-error">{{ errors.currency }}</div>{% endif %}
+  <button type="submit">Create invoice</button>
+</form>
+{% endblock %}

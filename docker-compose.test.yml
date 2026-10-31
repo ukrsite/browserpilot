@@ -7,9 +7,36 @@ services:
       - audit_spool:/var/lib/browserpilot/audit_spool
       - ./config/profiles.yaml:/config/profiles.yaml:ro
       - ./tests/fixtures/scripts/tracer_customer.json:/scripts/tracer_customer.json:ro
+    depends_on:
+      tap: { condition: service_healthy }
     environment:
       BP_ORCH_PROVIDER: scripted
       BP_ORCH_SCRIPT_PATH: /scripts/tracer_customer.json
+      BP_ORCH_WORKER_URL: http://tap:9100   # every orchestrator-to-worker RPC goes through the TAP (QA 2.4 TAP, G-1)
+
+  # TAP (S4): reverse proxy between orchestrator and worker that records every RPC and injects delay/drop/reset per
+  # route. It sees the RPC bearer token in transit (test stack only; absent from the prod compose) but records the
+  # Authorization header as <redacted>. Its control port is published to 127.0.0.1 with a Docker-assigned host port
+  # (an internal-only network cannot publish, so it also joins `edge`, as mock-app does).
+  tap:
+    build: { context: ./tests/fixtures/tap }
+    networks: [worker_net, edge]
+    ports:
+      - "127.0.0.1::9100"
+    depends_on:
+      browser-worker: { condition: service_healthy }
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TAP_UPSTREAM: http://browser-worker:9000
+      TAP_CONTROL_TOKEN: ${TAP_CONTROL_TOKEN:?set TAP_CONTROL_TOKEN}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:9100/__tap__/health', timeout=3)"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
   mock-app:
     ports: !override

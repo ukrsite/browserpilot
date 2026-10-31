@@ -188,7 +188,7 @@ def test_migrated_roles_and_grants(stack: Stack):
         _fetch(stack.dsn("mock_rw", "rw"), "UPDATE invoices SET status='sent' RETURNING 1")
     with pytest.raises(asyncpg.InsufficientPrivilegeError):
         _fetch(stack.dsn("mock_rw", "rw"), "SELECT public.test_reset()")
-    assert _fetch(stack.dsn("mock_ro", "ro"), "SELECT count(*) FROM verify.customers")[0][0] == 1
+    assert _fetch(stack.dsn("mock_ro", "ro"), "SELECT count(*) FROM verify.customers")[0][0] == 37
     with pytest.raises(asyncpg.InsufficientPrivilegeError):
         _fetch(stack.dsn("mock_ro", "ro"), "SELECT * FROM public.customers")
     assert _fetch(stack.su_dsn(), "SELECT rolname FROM pg_roles WHERE rolname LIKE 'mock\\_%' ORDER BY 1") == [
@@ -245,7 +245,7 @@ def test_login_create_search_verify_reset(stack: Stack):
     assert _reset(stack).status_code == 200
     assert _verify(stack, BETA).json()["count"] == 0
     assert _verify(stack, "/verify/v1/customers?name=acme%20%20plumbing").json()["count"] == 1
-    assert httpx.get(stack.ui + "/__test__/counts", headers={"X-Test-Token": TEST_TOKEN}).json()["customers"] == 1
+    assert httpx.get(stack.ui + "/__test__/counts", headers={"X-Test-Token": TEST_TOKEN}).json()["customers"] == 37
 
 
 def test_verify_auth_and_isolation(stack: Stack):
