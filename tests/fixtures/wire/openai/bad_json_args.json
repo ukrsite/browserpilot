@@ -1,0 +1,61 @@
+{
+  "_meta": {
+    "sdk": "openai",
+    "wire": "chat.completions",
+    "sdk_major": 3,
+    "shape": "chat.completions.v1"
+  },
+  "name": "bad_json_args",
+  "purpose": "next_action",
+  "http": {
+    "status": 200,
+    "headers": {
+      "x-request-id": "req_oai_1"
+    },
+    "body": {
+      "id": "chatcmpl-1",
+      "object": "chat.completion",
+      "created": 1760000000,
+      "model": "gpt-test-2026",
+      "system_fingerprint": "fp_1",
+      "choices": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_1",
+                "type": "function",
+                "function": {
+                  "name": "propose_action",
+                  "arguments": "{not json"
+                }
+              }
+            ]
+          },
+          "finish_reason": "tool_calls"
+        }
+      ],
+      "usage": {
+        "prompt_tokens": 100,
+        "completion_tokens": 20,
+        "total_tokens": 120
+      }
+    }
+  },
+  "mode": "tools",
+  "expect": {
+    "parsed": null,
+    "raw_text": "{not json",
+    "stop_reason": "other",
+    "usage": {
+      "input_tokens": 100,
+      "output_tokens": 20
+    },
+    "model": "test-model",
+    "model_version": "gpt-test-2026",
+    "provider_request_id": "req_oai_1"
+  }
+}

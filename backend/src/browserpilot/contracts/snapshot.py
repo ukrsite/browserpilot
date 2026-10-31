@@ -150,7 +150,7 @@ class SanitizedSnapshot(BaseModel):
 
 def parse_ref(ref: str) -> tuple[int, int] | None:
     """Return ``(snapshot_seq, index)`` for a well-formed ref, else None."""
-    m = REF_RE.match(ref)
+    m = REF_RE.fullmatch(ref)
     if m is None:
         return None
     return int(m.group(1)), int(m.group(2))

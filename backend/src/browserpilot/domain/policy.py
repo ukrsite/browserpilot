@@ -12,6 +12,7 @@ from browserpilot.contracts.actions import ActionModel, Click
 from browserpilot.contracts.params import TaskParams
 from browserpilot.contracts.profiles import BrowserProfile
 from browserpilot.contracts.snapshot import Button, SanitizedSnapshot
+from browserpilot.domain.allowlist import normalize_path
 
 PolicyClass = Literal["sensitive", "non_sensitive", "reject"]
 
@@ -59,7 +60,15 @@ def classify(
         return PolicyVerdict("non_sensitive")
 
     submits = node.submits
-    kind = profile.record_forms.get(submits.action_path)
+    # The action path is page-supplied: compare it only in normalised form (percent-decoded,
+    # dot-segments resolved). A path that cannot be normalised is unsafe and fails closed.
+    action_path = normalize_path(submits.action_path)
+    if action_path is None:
+        return PolicyVerdict("reject", "unsafe form action")
+    if len(action_path) > 1:
+        # one spelling per path, trailing slash ignored
+        action_path = action_path.rstrip("/") or "/"
+    kind = profile.record_forms.get(action_path)
     if kind is not None:
         if params is None or not params.scope.permits(kind):
             return PolicyVerdict("reject", f"creating a {kind} is outside the task scope", kind)
@@ -73,6 +82,6 @@ def classify(
                 )
         return PolicyVerdict("sensitive", None, kind)
 
-    if submits.method != "GET" and submits.action_path not in profile.nonsensitive_form_actions:
+    if submits.method != "GET" and action_path not in profile.nonsensitive_form_actions:
         return PolicyVerdict("sensitive", "non-search form submit (default-sensitive)")
     return PolicyVerdict("non_sensitive")

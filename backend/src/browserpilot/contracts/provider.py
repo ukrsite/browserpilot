@@ -81,6 +81,20 @@ class ProviderBadRequestError(ProviderError):
     """HTTP 400. No retry."""
 
 
+class ProviderTemperatureUnsupported(ProviderBadRequestError):
+    """HTTP 400 whose ``error.param`` is ``temperature`` (G-18).
+
+    ``min_temperature`` is the minimum the endpoint reported (error message or metadata), if any.
+    The adapter only raises it; the gateway decides whether to re-issue once.
+    """
+
+    def __init__(
+        self, message: str = "temperature unsupported", min_temperature: float | None = None
+    ) -> None:
+        super().__init__(message)
+        self.min_temperature = min_temperature
+
+
 class ProviderRefusal(ProviderError):
     """Explicit model refusal only; never an empty body."""
 

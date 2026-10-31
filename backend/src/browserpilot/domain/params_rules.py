@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -53,8 +54,9 @@ def collapse_whitespace(value: str) -> str:
 
 
 def normalize_name(value: str) -> str:
-    """FR-54 comparison key: trim, collapse whitespace, case-insensitive."""
-    return collapse_whitespace(value).casefold()
+    """FR-54 comparison key: NFC, trim, collapse whitespace, case-insensitive."""
+    folded = collapse_whitespace(unicodedata.normalize("NFC", value)).casefold()
+    return unicodedata.normalize("NFC", folded)
 
 
 def names_match(a: str, b: str) -> bool:
@@ -89,25 +91,72 @@ def scope_screen(instruction: str, allowed_hosts: Iterable[str] = ()) -> ScreenR
     return ScreenResult(False)
 
 
+_AMOUNT_BAD = "amount is not a valid positive decimal with at most 2 fractional digits"
+# "$" is ambiguous: the profile default applies
+_SYMBOL_CURRENCY = {"$": None, "€": "EUR", "£": "GBP"}
+_LEADING_CODE = re.compile(r"([A-Za-z]{3})\s*(?=[0-9])")
+_TRAILING_CODE = re.compile(r"(?<=[0-9])\s*([A-Za-z]{3})$")
+_NUMERIC = re.compile(r"^[0-9][0-9.,]*$")
+
+
+def _amount_error(detail: str = _AMOUNT_BAD) -> ParamsRuleError:
+    return ParamsRuleError(FailureReason.INSUFFICIENT_TASK_DETAILS, detail)
+
+
+def _split_number(num: str) -> tuple[str, str]:
+    """``(integer digits, fraction digits)`` of ``num``; ambiguous or malformed input raises.
+
+    Fail closed: at most one decimal separator (``.`` or ``,``), followed by 1-2 digits. Thousands
+    separators are not accepted (``1,234`` is ambiguous, ``1,000.00`` and ``1.234,56`` are refused),
+    and a third fractional digit is over-precision, never rounded.
+    """
+    if "." in num and "," in num:
+        raise _amount_error()
+    sep = "." if "." in num else "," if "," in num else ""
+    if not sep:
+        return num, ""
+    parts = num.split(sep)
+    if len(parts) != 2 or not parts[0] or not 1 <= len(parts[1]) <= 2:
+        raise _amount_error()
+    return parts[0], parts[1]
+
+
+def parse_amount(raw: str) -> tuple[str, str | None]:
+    """Normalise an amount string and report the currency it names, if any (``$450``, ``450,00``,
+    ``USD 450.00``, ``450 EUR``). Positive, at most 2 fractional digits, never rounded."""
+    text = raw.strip()
+    currency: str | None = None
+    marked = False
+    if text and text[0] in _SYMBOL_CURRENCY:
+        currency, marked = _SYMBOL_CURRENCY[text[0]], True
+        text = text[1:].lstrip(" ")
+    if m := _LEADING_CODE.match(text):
+        if marked:
+            raise _amount_error()
+        currency, marked, text = m.group(1).upper(), True, text[m.end() :]
+    if m := _TRAILING_CODE.search(text):
+        if marked:
+            raise _amount_error()
+        currency, text = m.group(1).upper(), text[: m.start()]
+    if currency is not None and currency not in CURRENCIES:
+        raise _amount_error("currency is not supported")
+    if not _NUMERIC.match(text):
+        raise _amount_error()
+    integer, fraction = _split_number(text)
+    try:
+        value = Decimal(f"{integer}.{fraction}" if fraction else integer)
+    except InvalidOperation as exc:  # pragma: no cover - the grammar above already guards
+        raise _amount_error() from exc
+    if value <= 0:
+        raise _amount_error("amount must be positive")
+    if len(integer.lstrip("0") or "0") > 10:
+        raise _amount_error("amount is too large")
+    return f"{value.quantize(Decimal('0.01'))}", currency
+
+
 def normalize_amount(raw: str) -> str:
     """Positive amount with at most 2 fractional digits, rendered with exactly 2. Never rounds."""
-    text = raw.strip()
-    if not _AMOUNT_IN.match(text):
-        raise ParamsRuleError(
-            FailureReason.INSUFFICIENT_TASK_DETAILS,
-            "amount is not a valid decimal with at most 2 fractional digits",
-        )
-    try:
-        value = Decimal(text)
-    except InvalidOperation as exc:  # pragma: no cover - regex already guards
-        raise ParamsRuleError(
-            FailureReason.INSUFFICIENT_TASK_DETAILS, "amount is not a number"
-        ) from exc
-    if value <= 0:
-        raise ParamsRuleError(FailureReason.INSUFFICIENT_TASK_DETAILS, "amount must be positive")
-    if len(text.split(".")[0].lstrip("0") or "0") > 10:
-        raise ParamsRuleError(FailureReason.INSUFFICIENT_TASK_DETAILS, "amount is too large")
-    return f"{value.quantize(Decimal('0.01'))}"
+    return parse_amount(raw)[0]
 
 
 def build_task_params(extracted: ExtractedParams, default_currency: str) -> TaskParams:
@@ -147,12 +196,19 @@ def build_task_params(extracted: ExtractedParams, default_currency: str) -> Task
             raise ParamsRuleError(
                 FailureReason.INSUFFICIENT_TASK_DETAILS, "invoice amount is required"
             )
-        currency = (inv.currency or default_currency).strip().upper()
+        amount, amount_currency = parse_amount(inv.amount)
+        explicit = inv.currency.strip().upper() if inv.currency and inv.currency.strip() else None
+        if explicit and amount_currency and explicit != amount_currency:
+            raise ParamsRuleError(
+                FailureReason.INSUFFICIENT_TASK_DETAILS,
+                "amount and currency name different currencies",
+            )
+        currency = explicit or amount_currency or default_currency.strip().upper()
         if currency not in CURRENCIES:
             raise ParamsRuleError(
                 FailureReason.INSUFFICIENT_TASK_DETAILS, "currency is not supported"
             )
-        invoice = InvoiceParams(amount=normalize_amount(inv.amount), currency=currency)
+        invoice = InvoiceParams(amount=amount, currency=currency)
     return TaskParams(scope=scope, customer=customer, job=job, invoice=invoice)
 
 

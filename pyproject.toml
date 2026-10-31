@@ -144,17 +144,28 @@ forbidden_modules = [
 ]
 unmatched_ignore_imports_alerting = "none"
 
+# Sources enumerate the sibling packages, not "browserpilot": import-linter skips a source/forbidden
+# pair where the forbidden module is inside the source package, so ["browserpilot"] here (and in
+# C4a/C4b below) was vacuous. Worker's own modules are reached by expression, including future files.
 [[tool.importlinter.contracts]]
 id = "C3a"
 name = "C3 only orchestrator.llm.gateway imports the providers package"
 type = "forbidden"
-source_modules = ["browserpilot"]
+source_modules = [
+    "browserpilot.contracts",
+    "browserpilot.domain",
+    "browserpilot.db",
+    "browserpilot.api",
+    "browserpilot.admin",
+    "browserpilot.orchestrator",
+    "browserpilot.worker",
+    "browserpilot.verifier",
+    "browserpilot.profiles",
+    "browserpilot.observability",
+]
 forbidden_modules = ["browserpilot.providers"]
 allow_indirect_imports = true
 ignore_imports = [
-    "browserpilot.providers.** -> browserpilot.providers.**",
-    "browserpilot.providers.** -> browserpilot.providers",
-    "browserpilot.providers -> browserpilot.providers.**",
     "browserpilot.orchestrator.llm.gateway -> browserpilot.providers",
     "browserpilot.orchestrator.llm.gateway -> browserpilot.providers.**",
 ]
@@ -177,7 +188,19 @@ unmatched_ignore_imports_alerting = "none"
 id = "C4a"
 name = "C4 worker.settings only imported by worker.main and worker.secrets"
 type = "forbidden"
-source_modules = ["browserpilot"]
+source_modules = [
+    "browserpilot.contracts",
+    "browserpilot.domain",
+    "browserpilot.db",
+    "browserpilot.api",
+    "browserpilot.admin",
+    "browserpilot.orchestrator",
+    "browserpilot.verifier",
+    "browserpilot.profiles",
+    "browserpilot.observability",
+    "browserpilot.providers",
+    "browserpilot.worker.**",
+]
 forbidden_modules = ["browserpilot.worker.settings"]
 allow_indirect_imports = true
 ignore_imports = [
@@ -188,13 +211,26 @@ unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
 id = "C4b"
-name = "C4 worker.secrets only imported by worker.main"
+name = "C4 worker.secrets only imported by worker.main and worker.executor"
 type = "forbidden"
-source_modules = ["browserpilot"]
+source_modules = [
+    "browserpilot.contracts",
+    "browserpilot.domain",
+    "browserpilot.db",
+    "browserpilot.api",
+    "browserpilot.admin",
+    "browserpilot.orchestrator",
+    "browserpilot.verifier",
+    "browserpilot.profiles",
+    "browserpilot.observability",
+    "browserpilot.providers",
+    "browserpilot.worker.**",
+]
 forbidden_modules = ["browserpilot.worker.secrets"]
 allow_indirect_imports = true
 ignore_imports = [
     "browserpilot.worker.main -> browserpilot.worker.secrets",
+    "browserpilot.worker.executor -> browserpilot.worker.secrets",
 ]
 unmatched_ignore_imports_alerting = "none"
 

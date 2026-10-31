@@ -199,13 +199,23 @@ class ScriptedProvider:
 
 
 class CapturingProvider:
-    """Wraps a provider and stores every serialized request (SI-1 / SI-2 scans)."""
+    """Wraps a provider and stores every serialized request (SI-1 / SI-2 scans).
 
-    def __init__(self, inner: ScriptedProvider) -> None:
+    ``wire_requests`` additionally captures the exact HTTP bytes a real adapter sent (its
+    ``last_wire_request`` attribute), so a scan can run on the true wire, not just the contract
+    object.
+    """
+
+    def __init__(self, inner: Any) -> None:
         self._inner = inner
         self.name: ProviderName = inner.name
         self.requests: list[str] = []
+        self.wire_requests: list[bytes] = []
 
     async def complete_structured(self, req: StructuredRequest) -> StructuredResponse:
         self.requests.append(req.model_dump_json())
-        return await self._inner.complete_structured(req)
+        res = await self._inner.complete_structured(req)
+        wire = getattr(self._inner, "last_wire_request", None)
+        if wire is not None:
+            self.wire_requests.append(wire)
+        return res
