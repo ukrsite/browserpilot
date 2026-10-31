@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Invoices{% endblock %}
+{% block content %}
+<h1>Invoices</h1>
+<p><a href="/app/invoices/new">New invoice</a></p>
+<table>
+  <thead><tr><th>Invoice</th><th>Job</th><th>Amount</th><th>Status</th></tr></thead>
+  <tbody>
+  {% for inv in invoices %}
+    <tr><td><a href="/app/invoices/{{ inv.id }}">{{ inv.invoice_number }}</a></td><td>{{ inv.job_id }}</td><td>{{ inv.amount }} {{ inv.currency }}</td><td>{{ inv.status }}</td></tr>
+  {% else %}
+    <tr><td colspan="4">No invoices found.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

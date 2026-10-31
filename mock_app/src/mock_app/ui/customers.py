@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import UTC, datetime
+from types import SimpleNamespace
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -87,6 +89,14 @@ def build_router(ctx: UIContext) -> APIRouter:
                 try:
                     cust = Customer(name=clean_name, email=clean_email)
                     db.add(cust)
+                    if "silent_drop_customer" in await ctx.faults(request):
+                        # Fault: identical success redirect and page, nothing persisted (the id is consumed).
+                        await db.flush()
+                        cid = cust.id
+                        await db.rollback()
+                        ctx.ghosts[("customer", cid)] = {
+                            "id": cid, "name": clean_name, "email": clean_email, "created_at": datetime.now(UTC)}
+                        return RedirectResponse(f"/app/customers/{cid}", status_code=302)
                     await db.commit()
                     return RedirectResponse(f"/app/customers/{cust.id}", status_code=302)
                 except IntegrityError:
@@ -102,7 +112,10 @@ def build_router(ctx: UIContext) -> APIRouter:
                 return login_redirect()
             cust = await db.get(Customer, customer_id)
             if cust is None:
-                return Response("Customer not found", status_code=404)
+                ghost = ctx.ghosts.get(("customer", customer_id))
+                if ghost is None:
+                    return Response("Customer not found", status_code=404)
+                cust = SimpleNamespace(**ghost)
             return ctx.render(request, "customer_detail.html", user=user, customer=cust)
 
     return router

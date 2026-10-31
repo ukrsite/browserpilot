@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Job {{ job.id }}{% endblock %}
+{% block content %}
+<h1>Job {{ job.id }}</h1>
+<dl>
+  <dt>Job ID</dt><dd>{{ job.id }}</dd>
+  <dt>Customer</dt><dd><a href="/app/customers/{{ job.customer_id }}">{{ customer_name }}</a></dd>
+  <dt>Description</dt><dd>{{ job.description }}</dd>
+  <dt>Created</dt><dd>{{ job.created_at.isoformat() }}</dd>
+</dl>
+<p><a href="/app/jobs">Back to jobs</a></p>
+{% endblock %}

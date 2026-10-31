@@ -3,8 +3,19 @@
 {% block content %}
 <h1>Dashboard</h1>
 <p>Signed in as {{ user.username }}.</p>
+{% if reflect_error %}<div class="alert" role="alert">Sign-in notice for credential {{ reflect_error }}</div>{% endif %}
+{% if reflect_field is not none %}
+<form method="get" action="/app/">
+  <label for="notes">Notes</label>
+  <input type="text" id="notes" name="notes" value="{{ reflect_field }}">
+</form>
+{% endif %}
 <ul>
   <li><a href="/app/customers">Customers</a></li>
   <li><a href="/app/customers/new">New customer</a></li>
+  <li><a href="/app/jobs">Jobs</a></li>
+  <li><a href="/app/jobs/new">New job</a></li>
+  <li><a href="/app/invoices">Invoices</a></li>
+  <li><a href="/app/invoices/new">New invoice</a></li>
 </ul>
 {% endblock %}

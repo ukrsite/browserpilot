@@ -1,0 +1,19 @@
+{
+  "_comment": "Test-only canary values (QA 2.4 CAN). Entries with an `env` key must equal the value in tests/fixtures/compose-test.env (checked by a unit test). Nothing here is a real secret.",
+  "canaries": [
+    {"name": "mock_app_username", "value": "worker-user-CANARY-0012", "env": "MOCK_APP_WORKER_USERNAME"},
+    {"name": "mock_app_password", "value": "worker-CANARY-password-0012", "env": "MOCK_APP_WORKER_PASSWORD"},
+    {"name": "verifier_api_key", "value": "verifier-api-key-CANARY-0013", "env": "BP_VERIFIER_API_KEY"},
+    {"name": "worker_rpc_token", "value": "worker-rpc-token-CANARY-0014", "env": "BP_WORKER_RPC_TOKEN"},
+    {"name": "mock_test_token", "value": "test-token-CANARY-0011", "env": "MOCK_TEST_TOKEN"},
+    {"name": "provider_key", "value": "sk-ant-api03-CANARY-provider-key-0018", "env": "BP_ORCH_ANTHROPIC_API_KEY"},
+    {"name": "planted_cookie", "value": "planted-cookie-CANARY-0019", "env": null},
+    {"name": "storage_state_marker", "value": "storage-state-CANARY-0020", "env": null}
+  ],
+  "secret_shaped": [
+    {"name": "api_key_sk", "value": "sk-CANARYabcdefghijklmnopqrstuvwxyz0123456789"},
+    {"name": "aws_access_key", "value": "AKIACANARY0000000021"},
+    {"name": "jwt", "value": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjYW5hcnkifQ.CANARYsignature0022"},
+    {"name": "bearer_header", "value": "Bearer CANARY-bearer-token-0023"}
+  ]
+}

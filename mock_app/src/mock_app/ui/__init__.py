@@ -1,4 +1,4 @@
-"""Server-rendered mock UI: shared context, session cookie and anti-forgery helpers."""
+"""Server-rendered mock UI: shared context, session cookie, anti-forgery and fault helpers."""
 
 from __future__ import annotations
 
@@ -9,25 +9,42 @@ import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from mock_app.db.models import AppSession, AppUser
+from mock_app.testing.faults import load_faults
 
 SESSION_COOKIE = "mock_session"
 SESSION_TTL = timedelta(hours=8)
 TEMPLATES_DIR = Path(__file__).parent / "templates"
+# Pages that stay reachable while a challenge or denial fault is active (so a session can still be ended).
+OPEN_PATHS = frozenset({"/app/login", "/app/logout", "/app/mfa", "/app/captcha", "/app/denied"})
 
 
 @dataclass
 class UIContext:
     engine: AsyncEngine
+    test_engine: AsyncEngine | None = None
     csrf_secret: bytes = field(default_factory=lambda: os.urandom(32))
     templates: Jinja2Templates = field(default_factory=lambda: Jinja2Templates(directory=str(TEMPLATES_DIR)))
+    # "silent_drop_*" faults: the success page is rendered for a record that was never persisted.
+    ghosts: dict[tuple[str, int], dict[str, Any]] = field(default_factory=dict)
+    # reflect_secret (field / error variants): session token -> submitted password, held in memory only.
+    reflected: dict[str, str] = field(default_factory=dict)
+
+    # --- faults -------------------------------------------------------------
+    async def faults(self, request: Request) -> dict[str, dict[str, Any]]:
+        cached = getattr(request.state, "faults", None)
+        if cached is None:
+            cached = await load_faults(self.engine)
+            request.state.faults = cached
+        return cached
 
     # --- anti-forgery -------------------------------------------------------
     def csrf_token(self, session_token: str | None) -> str:
@@ -60,15 +77,20 @@ class UIContext:
         )).first()
         if row is None:
             return None
+        expire = (await self.faults(request)).get("session_expire_after")
+        if expire is not None and row[0].request_count >= expire["requests"]:
+            await db.execute(delete(AppSession).where(AppSession.token_hash == th))
+            await db.commit()
+            return None
         await db.execute(update(AppSession).where(AppSession.token_hash == th)
-                   .values(last_seen_at=datetime.now(UTC), request_count=AppSession.request_count + 1))
+                         .values(last_seen_at=datetime.now(UTC), request_count=AppSession.request_count + 1))
         await db.commit()
         return row[1]
 
     async def end_session(self, db: AsyncSession, request: Request) -> None:
         token = request.cookies.get(SESSION_COOKIE)
         if token:
-            from sqlalchemy import delete
+            self.reflected.pop(token, None)
             await db.execute(delete(AppSession).where(AppSession.token_hash == self._hash(token)))
             await db.commit()
 
@@ -76,6 +98,8 @@ class UIContext:
         token = request.cookies.get(SESSION_COOKIE)
         ctx.setdefault("user", None)
         ctx["csrf_token"] = self.csrf_token(token)
+        faults = getattr(request.state, "faults", None) or {}
+        ctx.setdefault("injected", faults.get("inject_text", {}).get("text"))
         return self.templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
 

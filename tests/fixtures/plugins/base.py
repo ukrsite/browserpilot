@@ -17,6 +17,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -265,10 +266,22 @@ def _bp_users(stack: Stack) -> None:
 
 
 @pytest.fixture
-def bp_base(stack: Stack, mock_url: str, _bp_users: None) -> None:
+def bp_base(stack: Stack, _bp_users: None) -> None:
     """Per-test BASE: mock reset, BrowserPilot DB restored by the owner connection, profile row inserted."""
     token = stack.env["MOCK_TEST_TOKEN"]
-    r = httpx.post(f"{mock_url}/__test__/reset", params={"force": "true"}, headers={"X-Test-Token": token}, timeout=60)
+    # A KILL-restarted mock-app is published on a NEW Docker-assigned port (see plugins/kill.py), so the URL is
+    # resolved per test instead of trusting the session-cached mock_url fixture; the retry covers the moment a
+    # container is back but not yet listening.
+    deadline = time.monotonic() + 60
+    while True:
+        try:
+            r = httpx.post(f"http://{stack.host_port('mock-app:8081')}/__test__/reset",
+                           params={"force": "true"}, headers={"X-Test-Token": token}, timeout=60)
+            break
+        except httpx.TransportError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
     assert r.status_code == 200, f"mock reset failed: {r.status_code} {r.text}"
     _sqlx_run(stack, "owner", [*_RESET_STATEMENTS, _profile_statement()])
 
