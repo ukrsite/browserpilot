@@ -12,6 +12,10 @@
 # never merges between branches. Each worktree keeps its own copy on disk.
 .claude/scratchpad.md
 
+# Parallel-slice agent worktrees (Wave-2+). Ephemeral checkouts of the same
+# branches; merged back by the orchestrator, then removed. Never commit.
+.claude/worktrees/
+
 .DS_Store
 node_modules/
 
