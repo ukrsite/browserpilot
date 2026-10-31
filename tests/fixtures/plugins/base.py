@@ -224,7 +224,7 @@ def _profile_statement() -> tuple[str, list[Any]]:
     return _to_dollar(sql, params)
 
 
-_GUARDED = ("tasks", "audit_events", "task_records", "verification_reports")
+_GUARDED = ("tasks", "audit_events", "audit_chains", "task_records", "verification_reports")  # every table with a truncate guard (S2 0002/0003)
 _RESET_STATEMENTS = [
     *[(f"ALTER TABLE {t} DISABLE TRIGGER USER", []) for t in _GUARDED],
     (

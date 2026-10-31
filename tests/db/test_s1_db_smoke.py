@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -763,7 +764,11 @@ def test_temp_objects_revoked_and_no_cross_reads(db):
         "bp_verifier",
         "INSERT INTO service_heartbeats (service, instance) VALUES ('verifier','v1') ON CONFLICT (service) DO UPDATE SET beat_at=now() RETURNING service",
     )
-    assert db.run("bp_api", "SELECT version_num FROM alembic_version")[0]["version_num"] == "0003"
+    # head is 0004 (reserved empty index migration, DB 8.1): match the shape, not the exact revision,
+    # so adding a later index migration never breaks this S1 smoke
+    assert re.fullmatch(
+        r"000\d", db.run("bp_api", "SELECT version_num FROM alembic_version")[0]["version_num"]
+    )
 
 
 def test_records_frozen_and_insert_only(db):
@@ -1069,8 +1074,9 @@ def test_repositories_queue_and_admin_cli(pg_port):
     asyncio.run(scenario())
     # bp-admin verify-audit-chain exits 0 on an intact database
     assert cli.main(["verify-audit-chain"]) == 0
-    # and non-zero once a chain is tampered with at the privileged level (owner bypassing triggers is impossible, so
-    # break it by changing the stored head, which the owner may do)
+    # and non-zero once a chain is tampered with at the privileged level: every role — even the owner — is bound by
+    # the ENABLE ALWAYS audit guards (TC-25.2/25.12), so the only way to break a chain is the documented offline-DBA
+    # scenario: ALTER TABLE ... DISABLE TRIGGER ALL by the table owner. verify-audit-chain exists to catch exactly that.
     asyncio.run(_Db_owner_tamper(pg_port))
     assert cli.main(["verify-audit-chain"]) == 1
 
@@ -1080,9 +1086,13 @@ async def _Db_owner_tamper(port: int) -> None:
         host="127.0.0.1", port=port, user="bp_owner", password=PW["bp_owner"], database=DB
     )
     try:
-        await c.execute(
-            "UPDATE audit_chains SET last_hash = decode(repeat('ab',32),'hex') WHERE chain_id = (SELECT chain_id FROM audit_chains WHERE chain_id <> '00000000-0000-0000-0000-000000000001' LIMIT 1)"
-        )
+        await c.execute("ALTER TABLE audit_chains DISABLE TRIGGER ALL")
+        try:
+            await c.execute(
+                "UPDATE audit_chains SET last_hash = decode(repeat('ab',32),'hex') WHERE chain_id = (SELECT chain_id FROM audit_chains WHERE chain_id <> '00000000-0000-0000-0000-000000000001' LIMIT 1)"
+            )
+        finally:
+            await c.execute("ALTER TABLE audit_chains ENABLE TRIGGER ALL")
     finally:
         await c.close()
 

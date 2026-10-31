@@ -37,12 +37,13 @@ async def touch_last_login(conn: AsyncConnection, user_id: uuid.UUID) -> None:
 
 
 async def create_user(
-    conn: AsyncConnection, username: str, password_hash: str, role: str
+    conn: AsyncConnection, username: str, password_hash: str, role: str, *, disabled: bool = False
 ) -> uuid.UUID:
-    """bp_owner only (bp-admin create-user). The hash is an argon2id encoded string; the password never reaches SQL."""
+    """bp_owner only (bp-admin create-user). The hash is an argon2id encoded string; the password never reaches SQL.
+    ``disabled`` supports the G-25 fixture matrix (a disabled account must exist to be tested against)."""
     r = await conn.execute(
         sa.insert(User)
-        .values(username=username, password_hash=password_hash, role=role)
+        .values(username=username, password_hash=password_hash, role=role, disabled=disabled)
         .returning(User.id)
     )
     return r.scalar_one()

@@ -184,14 +184,16 @@ class Task(Base):
     __tablename__ = "tasks"
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=_uuid_default)
     instruction: Mapped[str] = mapped_column(sa.Text)
-    target_profile: Mapped[str] = mapped_column(sa.Text, sa.ForeignKey("browser_profiles.id"))
+    target_profile: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("browser_profiles.id", ondelete="RESTRICT")
+    )
     status: Mapped[str] = mapped_column(task_status_t, server_default="PENDING")
     failure_reason: Mapped[str | None] = mapped_column(failure_reason_t)
     failure_detail: Mapped[str | None] = mapped_column(sa.Text)
     params: Mapped[dict[str, Any] | None] = mapped_column(pg.JSONB)
     params_schema_version: Mapped[str | None] = mapped_column(sa.Text)
     limits: Mapped[dict[str, Any]] = mapped_column(pg.JSONB)
-    created_by: Mapped[uuid.UUID] = mapped_column(UUID, sa.ForeignKey("users.id"))
+    created_by: Mapped[uuid.UUID] = mapped_column(UUID, sa.ForeignKey("users.id", ondelete="RESTRICT"))
     idempotency_key: Mapped[str | None] = mapped_column(sa.Text)
     idempotency_request_hash: Mapped[str | None] = mapped_column(sa.CHAR(64))
     needs_operator_review: Mapped[bool] = mapped_column(server_default=sa.false())
@@ -228,7 +230,7 @@ class Task(Base):
 class Snapshot(Base):
     __tablename__ = "snapshots"
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=_uuid_default)
-    task_id: Mapped[uuid.UUID] = mapped_column(UUID, sa.ForeignKey("tasks.id"))
+    task_id: Mapped[uuid.UUID] = mapped_column(UUID, sa.ForeignKey("tasks.id", ondelete="RESTRICT"))
     snapshot_seq: Mapped[int]
     page_path: Mapped[str] = mapped_column(sa.Text)
     content: Mapped[dict[str, Any]] = mapped_column(pg.JSONB)
@@ -241,11 +243,13 @@ class Snapshot(Base):
         TS, server_default=sa.text("now() + interval '30 days'")
     )
 
+    __table_args__ = (sa.UniqueConstraint("task_id", "snapshot_seq"),)
+
 
 class TaskStep(Base):
     __tablename__ = "task_steps"
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=_uuid_default)
-    task_id: Mapped[uuid.UUID] = mapped_column(UUID, sa.ForeignKey("tasks.id"))
+    task_id: Mapped[uuid.UUID] = mapped_column(UUID, sa.ForeignKey("tasks.id", ondelete="RESTRICT"))
     seq: Mapped[int]
     action_type: Mapped[str] = mapped_column(sa.Text)
     action_schema_version: Mapped[str] = mapped_column(sa.Text)
@@ -266,11 +270,16 @@ class TaskStep(Base):
     started_at: Mapped[datetime | None] = mapped_column(TS)
     finished_at: Mapped[datetime | None] = mapped_column(TS)
 
+    __table_args__ = (
+        sa.UniqueConstraint("task_id", "seq"),
+        sa.UniqueConstraint("task_id", "id"),
+    )
+
 
 class ModelCall(Base):
     __tablename__ = "model_calls"
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=_uuid_default)
-    task_id: Mapped[uuid.UUID] = mapped_column(UUID, sa.ForeignKey("tasks.id"))
+    task_id: Mapped[uuid.UUID] = mapped_column(UUID, sa.ForeignKey("tasks.id", ondelete="RESTRICT"))
     step_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
     outcome: Mapped[str] = mapped_column(sa.Text)
     purpose: Mapped[str] = mapped_column(model_call_purpose_t)
@@ -290,6 +299,15 @@ class ModelCall(Base):
     payloads_purged_at: Mapped[datetime | None] = mapped_column(TS)
     created_at: Mapped[datetime] = mapped_column(TS, server_default=_now)
 
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["task_id", "step_id"],
+            ["task_steps.task_id", "task_steps.id"],
+            name="mc_step_fk",
+            ondelete="RESTRICT",
+        ),
+    )
+
 
 class TaskRecord(Base):
     __tablename__ = "task_records"
@@ -300,6 +318,17 @@ class TaskRecord(Base):
     record_id: Mapped[str] = mapped_column(sa.Text)
     dispatched_at: Mapped[datetime] = mapped_column(TS)
     observed_at: Mapped[datetime] = mapped_column(TS, server_default=_now)
+
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["task_id", "step_id"],
+            ["task_steps.task_id", "task_steps.id"],
+            name="task_records_step_fk",
+            ondelete="RESTRICT",
+        ),
+        sa.UniqueConstraint("task_id", "kind", name="task_records_kind_once"),
+        sa.UniqueConstraint("kind", "record_id", name="task_records_record_uq"),
+    )
 
 
 class ServiceHeartbeat(Base):
@@ -326,7 +355,7 @@ class OrchestratorStatus(Base):
 class Approval(Base):
     __tablename__ = "approvals"
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=_uuid_default)
-    task_id: Mapped[uuid.UUID] = mapped_column(UUID, sa.ForeignKey("tasks.id"))
+    task_id: Mapped[uuid.UUID] = mapped_column(UUID, sa.ForeignKey("tasks.id", ondelete="RESTRICT"))
     step_id: Mapped[uuid.UUID] = mapped_column(UUID, unique=True)
     kind: Mapped[str] = mapped_column(approval_kind_t)
     action_payload_hash: Mapped[str] = mapped_column(sa.CHAR(64))
@@ -335,16 +364,29 @@ class Approval(Base):
     status: Mapped[str] = mapped_column(approval_status_t, server_default="pending")
     requested_at: Mapped[datetime] = mapped_column(TS, server_default=_now)
     expires_at: Mapped[datetime] = mapped_column(TS)
-    decided_by: Mapped[uuid.UUID | None] = mapped_column(UUID, sa.ForeignKey("users.id"))
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, sa.ForeignKey("users.id", ondelete="RESTRICT")
+    )
     decided_at: Mapped[datetime | None] = mapped_column(TS)
     decision_reason: Mapped[str | None] = mapped_column(sa.Text)
     consumed_at: Mapped[datetime | None] = mapped_column(TS)
+
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["task_id", "step_id"],
+            ["task_steps.task_id", "task_steps.id"],
+            name="approvals_step_fk",
+            ondelete="RESTRICT",
+        ),
+    )
 
 
 class VerificationReport(Base):
     __tablename__ = "verification_reports"
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, server_default=_uuid_default)
-    task_id: Mapped[uuid.UUID] = mapped_column(UUID, sa.ForeignKey("tasks.id"), unique=True)
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, sa.ForeignKey("tasks.id", ondelete="RESTRICT"), unique=True
+    )
     scope: Mapped[str] = mapped_column(sa.Text)
     overall: Mapped[str] = mapped_column(verification_overall_t)
     safety_violation: Mapped[bool] = mapped_column(server_default=sa.false())
@@ -365,16 +407,30 @@ class AuditEvent(Base):
     __tablename__ = "audit_events"
     id: Mapped[int] = mapped_column(sa.BigInteger, sa.Identity(always=True), primary_key=True)
     chain_id: Mapped[uuid.UUID] = mapped_column(UUID)
-    task_id: Mapped[uuid.UUID | None] = mapped_column(UUID, sa.ForeignKey("tasks.id"))
+    task_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, sa.ForeignKey("tasks.id", ondelete="RESTRICT")
+    )
     step_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
     seq: Mapped[int] = mapped_column(sa.BigInteger)
     actor: Mapped[str] = mapped_column(actor_type_t)
-    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID, sa.ForeignKey("users.id"))
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, sa.ForeignKey("users.id", ondelete="RESTRICT")
+    )
     event_type: Mapped[str] = mapped_column(audit_event_type_t)
     payload: Mapped[dict[str, Any]] = mapped_column(pg.JSONB)
     prev_hash: Mapped[bytes] = mapped_column(pg.BYTEA)
     hash: Mapped[bytes] = mapped_column(pg.BYTEA)
     created_at: Mapped[datetime] = mapped_column(TS)
+
+    __table_args__ = (
+        sa.UniqueConstraint("chain_id", "seq", name="audit_chain_seq_uq"),
+        sa.ForeignKeyConstraint(
+            ["task_id", "step_id"],
+            ["task_steps.task_id", "task_steps.id"],
+            name="audit_step_fk",
+            ondelete="RESTRICT",
+        ),
+    )
 
 
 class AuditTypePolicy(Base):
@@ -382,3 +438,58 @@ class AuditTypePolicy(Base):
     caller_role: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     event_type: Mapped[str] = mapped_column(audit_event_type_t, primary_key=True)
     actor: Mapped[str] = mapped_column(actor_type_t, primary_key=True)
+
+
+# Index mirrors of the migrations' CREATE INDEX statements (DDL owns the definitions; these exist so
+# `alembic check` can compare shapes). Partial predicates are passed as postgresql_where for accuracy
+# of any future autogenerate render; the compare itself keys on name, columns, ordering and uniqueness.
+sa.Index("sessions_user_idx", Session.user_id)
+sa.Index("sessions_expiry_idx", Session.absolute_expires_at)
+sa.Index(
+    "tasks_idem_uq",
+    Task.created_by,
+    Task.idempotency_key,
+    unique=True,
+    postgresql_where=sa.text("idempotency_key IS NOT NULL"),
+)
+sa.Index("tasks_pending_fifo", Task.target_profile, Task.created_at, Task.id, postgresql_where=sa.text("status = 'PENDING'"))
+sa.Index("tasks_intake", Task.created_at, Task.id, postgresql_where=sa.text("status = 'PENDING' AND params IS NULL"))
+sa.Index("tasks_verifying", Task.id, postgresql_where=sa.text("status = 'VERIFYING'"))
+sa.Index("tasks_list", Task.created_at.desc(), Task.id.desc())
+sa.Index("tasks_status_list", Task.status, Task.created_at.desc())
+sa.Index(
+    "tasks_partial_flag",
+    Task.created_at.desc(),
+    postgresql_where=sa.text("jsonb_array_length(created_records) > 0 AND status <> 'SUCCEEDED'"),
+)
+sa.Index("tasks_review_flag", Task.created_at.desc(), postgresql_where=sa.text("needs_operator_review"))
+sa.Index(
+    "tasks_one_active_per_profile",
+    Task.target_profile,
+    unique=True,
+    postgresql_where=sa.text("status IN ('RUNNING','AWAITING_APPROVAL','VERIFYING')"),
+)
+sa.Index("snapshots_expires_idx", Snapshot.expires_at)
+sa.Index("task_steps_task_idx", TaskStep.task_id, TaskStep.seq)
+sa.Index(
+    "task_steps_open_idx",
+    TaskStep.task_id,
+    postgresql_where=sa.text("state IN ('awaiting_approval','approved','dispatched')"),
+)
+sa.Index("model_calls_step_uq", ModelCall.step_id, unique=True, postgresql_where=sa.text("step_id IS NOT NULL"))
+sa.Index("model_calls_task_idx", ModelCall.task_id, ModelCall.created_at)
+sa.Index("model_calls_purge_idx", ModelCall.created_at, postgresql_where=sa.text("payloads_purged_at IS NULL"))
+sa.Index(
+    "approvals_one_pending_per_task",
+    Approval.task_id,
+    unique=True,
+    postgresql_where=sa.text("status = 'pending'"),
+)
+sa.Index("approvals_queue_idx", Approval.status, Approval.requested_at.desc())
+sa.Index("approvals_task_idx", Approval.task_id, Approval.requested_at)
+sa.Index("approvals_expiry_idx", Approval.expires_at, postgresql_where=sa.text("status = 'pending'"))
+sa.Index("audit_task_seq_idx", AuditEvent.task_id, AuditEvent.seq, postgresql_where=sa.text("task_id IS NOT NULL"))
+sa.Index("audit_type_time_idx", AuditEvent.event_type, AuditEvent.created_at)
+sa.Index("audit_actor_time_idx", AuditEvent.actor, AuditEvent.created_at)
+sa.Index("audit_time_idx", AuditEvent.created_at, AuditEvent.id)
+sa.Index("audit_step_idx", AuditEvent.step_id, postgresql_where=sa.text("step_id IS NOT NULL"))

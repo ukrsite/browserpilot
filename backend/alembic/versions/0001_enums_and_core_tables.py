@@ -176,7 +176,7 @@ CREATE TABLE tasks (
   CONSTRAINT tasks_verifying_ts          CHECK (status NOT IN ('VERIFYING','SUCCEEDED') OR verifying_started_at IS NOT NULL),
   CONSTRAINT tasks_plan_state_obj        CHECK (jsonb_typeof(plan_state) = 'object'),
   CONSTRAINT tasks_intake_lease_pair     CHECK ((intake_lease_owner IS NULL) = (intake_lease_expires_at IS NULL)),
-  CONSTRAINT tasks_verify_needs_completed CHECK (status NOT IN ('VERIFYING','SUCCEEDED') OR finish_outcome = 'completed'),
+  CONSTRAINT tasks_verify_needs_completed CHECK (status NOT IN ('VERIFYING','SUCCEEDED') OR finish_outcome IS NOT DISTINCT FROM 'completed'),   -- NULL must fail, not pass
   CONSTRAINT tasks_limits_shape CHECK (
     jsonb_typeof(limits) = 'object'
     AND (limits - 'max_steps' - 'max_wall_clock_seconds' - 'max_consecutive_failures' - 'approval_timeout_seconds') = '{}'::jsonb
@@ -184,13 +184,13 @@ CREATE TABLE tasks (
                                       && @.max_wall_clock_seconds >= 30 && @.max_wall_clock_seconds <= 3600
                                       && @.max_consecutive_failures >= 1 && @.max_consecutive_failures <= 10
                                       && @.approval_timeout_seconds >= 60 && @.approval_timeout_seconds <= 86400)')),
-  CONSTRAINT tasks_params_scope CHECK (params IS NULL OR (
+  CONSTRAINT tasks_params_scope CHECK (params IS NULL OR COALESCE(   -- COALESCE: a missing scope is NULL and must fail, not pass
     jsonb_typeof(params) = 'object'
     AND jsonb_typeof(params->'scope') = 'string'
     AND params->>'scope' IN ('customer','job','invoice')
     AND params ? 'customer'
     AND (params->>'scope' = 'customer' OR params ? 'job')
-    AND (params->>'scope' <> 'invoice' OR params ? 'invoice')))
+    AND (params->>'scope' <> 'invoice' OR params ? 'invoice'), false))
 );
 
 CREATE UNIQUE INDEX tasks_idem_uq ON tasks (created_by, idempotency_key) WHERE idempotency_key IS NOT NULL;

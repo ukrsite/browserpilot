@@ -7,6 +7,12 @@ Roles
 - bp_orch: `insert_pending` (born pending, task must be RUNNING), `get_for_step`, `consume` (UPDATE (consumed_at) only),
   `expire_due` (EXECUTE approval_expire), `cancel_pending`.
 No role can UPDATE approvals.status / decided_by / decided_at directly.
+
+Ordering contract G-26 (hard invariant for every caller, asserted by TC-25.*): the approval INSERT
+(`insert_pending`, task must be RUNNING) must precede the task status UPDATE to AWAITING_APPROVAL *inside the
+same transaction*. The reverse order leaves a window where the task sits in AWAITING_APPROVAL with no pending
+approval row; ``tasks_guard`` rejects that transition, so a caller that orders writes the wrong way gets
+``23514`` instead of a corrupt state - never do it, and never split the two statements across transactions.
 """
 
 from __future__ import annotations

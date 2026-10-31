@@ -1089,7 +1089,7 @@ Audit payload shapes (all redacted; no secret values, no cookies, no credential 
 | `task.duplicate_suppressed` | system | `idempotency_key_sha256`, `existing_task_id` |
 | `task.params_extracted` | system | `scope` (requested), `params`, `model_call_id`, or `failure_reason` |
 | `task.state_changed` | user, system, verifier | `from`, `to`, `reason_code` (FR-48 or null), `trigger` |
-| `task.cancel_requested` | user | `from_status` |
+| `task.cancel_requested` | user or system | `from_status` |
 | `task.flagged_for_review` | system | `step_id?`, `reason` (for example `outcome_unknown`, `worker_interrupted`, `post_execution_audit_failure`); never `verification_overdue` |
 | `task.verification_overdue` | system | `verifying_started_at`, `threshold_seconds` (written once, by the janitor) |
 | `model.called` | agent | `model_call_id`, `provider`, `model`, `prompt_template_version`, `request_sha256`, `response_sha256`, `attempts`, `usage` |

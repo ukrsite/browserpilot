@@ -46,7 +46,9 @@ services:
 
   migrate:
     build: { context: ., dockerfile: backend/Dockerfile }
-    command: ["alembic", "-c", "/app/backend/alembic.ini", "upgrade", "head"]
+    command: ["sh", "-c", "alembic -c /app/backend/alembic.ini upgrade head && bp-admin sync-profiles"]
+    volumes:
+      - ./config/profiles.yaml:/config/profiles.yaml:ro
     networks: [control]
     restart: "no"
     depends_on:
@@ -54,6 +56,7 @@ services:
     environment:
       BP_MIGRATE_DATABASE_URL: postgresql+asyncpg://bp_owner:${POSTGRES_BP_OWNER_PASSWORD}@postgres:5432/browserpilot
       BP_MIGRATE_PROFILE_HOST_ALLOWLIST: ${BP_MIGRATE_PROFILE_HOST_ALLOWLIST:-mock-app,localhost}
+      BP_MIGRATE_PROFILES_FILE: /config/profiles.yaml
 
   api:
     build: { context: ., dockerfile: backend/Dockerfile }

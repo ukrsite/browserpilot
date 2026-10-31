@@ -83,6 +83,20 @@ CREATE TRIGGER vr_immutable_trg BEFORE UPDATE OR DELETE ON verification_reports
 CREATE TRIGGER vr_no_truncate_trg BEFORE TRUNCATE ON verification_reports
   FOR EACH STATEMENT EXECUTE FUNCTION vr_immutable();
 ALTER TABLE verification_reports ENABLE ALWAYS TRIGGER vr_immutable_trg;
+ALTER TABLE verification_reports ENABLE ALWAYS TRIGGER vr_no_truncate_trg;
+
+-- S2 hardening (TC-7.12, TC-S.22): the only insert path is verifier_complete, whose owner is bp_verify_definer.
+-- Grants alone leave bp_owner (the table owner) able to INSERT a report; this trigger closes that.
+CREATE FUNCTION vr_insert_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF current_user <> 'bp_verify_definer' THEN
+    RAISE EXCEPTION 'verification reports are written only by verifier_complete' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER vr_insert_guard_trg BEFORE INSERT ON verification_reports
+  FOR EACH ROW EXECUTE FUNCTION vr_insert_guard();
+ALTER TABLE verification_reports ENABLE ALWAYS TRIGGER vr_insert_guard_trg;
 
 -- 3.9 audit_chains, audit_events
 CREATE TABLE audit_chains (
@@ -129,6 +143,26 @@ CREATE TRIGGER audit_no_truncate BEFORE TRUNCATE ON audit_events
 ALTER TABLE audit_events ENABLE ALWAYS TRIGGER audit_no_update_delete;
 ALTER TABLE audit_events ENABLE ALWAYS TRIGGER audit_no_truncate;
 
+-- S2 hardening (TC-25.12): INSERT into audit_events and any DML on audit_chains is possible only inside audit_write,
+-- which sets the transaction-local setting bp.audit_write for its own body. Grants alone leave the table owner able to insert or rewrite.
+CREATE FUNCTION audit_write_only() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF current_setting('bp.audit_write', true) IS DISTINCT FROM 'on' THEN
+    RAISE EXCEPTION 'the audit tables are written only by audit_write' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER audit_events_insert_guard BEFORE INSERT ON audit_events
+  FOR EACH ROW EXECUTE FUNCTION audit_write_only();
+CREATE TRIGGER audit_chains_write_guard BEFORE INSERT OR UPDATE OR DELETE ON audit_chains
+  FOR EACH ROW EXECUTE FUNCTION audit_write_only();
+CREATE TRIGGER audit_chains_no_truncate BEFORE TRUNCATE ON audit_chains
+  FOR EACH STATEMENT EXECUTE FUNCTION audit_immutable();
+ALTER TABLE audit_events ENABLE ALWAYS TRIGGER audit_events_insert_guard;
+ALTER TABLE audit_chains ENABLE ALWAYS TRIGGER audit_chains_write_guard;
+ALTER TABLE audit_chains ENABLE ALWAYS TRIGGER audit_chains_no_truncate;
+
 -- 3.9a allowlist table
 CREATE TABLE audit_type_policy (
   caller_role text NOT NULL, event_type audit_event_type NOT NULL, actor actor_type NOT NULL,
@@ -151,6 +185,7 @@ BEGIN
   IF p_task IS NOT NULL AND p_chain <> p_task THEN
     RAISE EXCEPTION 'audit chain must equal task id' USING ERRCODE = 'check_violation';
   END IF;
+  PERFORM set_config('bp.audit_write', 'on', true);   -- opens the audit_write_only triggers for this function body
   INSERT INTO public.audit_chains (chain_id, last_seq, last_hash)
     VALUES (p_chain, 0, decode(repeat('00', 32), 'hex'))
     ON CONFLICT (chain_id) DO NOTHING;
@@ -165,6 +200,7 @@ BEGIN
     VALUES (p_chain, p_task, p_step, v_seq, p_actor, p_user, p_type, p_payload, v_prev, v_hash, v_now)
     RETURNING id INTO v_id;
   UPDATE public.audit_chains SET last_hash = v_hash WHERE chain_id = p_chain;
+  PERFORM set_config('bp.audit_write', 'off', true);
   RETURN v_id;
 END $$;
 
