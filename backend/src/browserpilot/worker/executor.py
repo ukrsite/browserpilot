@@ -45,6 +45,8 @@ from browserpilot.contracts.worker_rpc import (
     FindRecordsRequest,
     FindRecordsResponse,
     FoundRecord,
+    Intervention,
+    InterventionKind,
     LoginResponse,
     PayloadMismatch,
     RecordEffect,
@@ -63,6 +65,7 @@ from browserpilot.domain.approval_payload import (
 )
 from browserpilot.domain.params_rules import match_customers
 from browserpilot.worker.contexts import TaskContext
+from browserpilot.worker.detectors import classify, page_signals
 from browserpilot.worker.network_guard import UNVERIFIABLE_HASH, ArmedSubmit
 from browserpilot.worker.sanitizer import Masker, extract_snapshot
 from browserpilot.worker.sanitizer.rules import (
@@ -85,15 +88,18 @@ LIVE_FIELDS_JS = r"""
     if (!['input', 'select', 'textarea'].includes(tag)) continue;
     if (!c.name || c.disabled) continue;
     const type = tag === 'input' ? (c.type || 'text') : tag;
-    if (['submit', 'button', 'image', 'reset', 'file'].includes(type)) continue;
+    if (['submit', 'button', 'image', 'reset'].includes(type)) continue;
     if ((type === 'checkbox' || type === 'radio') && !c.checked) continue;
     let label = '';
     if (c.labels && c.labels.length) label = Array.from(c.labels).map((l) => l.textContent).join(' ');
     if (!clean(label)) label = c.getAttribute('aria-label') || c.getAttribute('placeholder') || c.name;
     const ac = (c.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
     const cred = type === 'password' || ac.some((t) => CRED.has(t));
+    // A file input's FormData contribution is its selected file's name ('' when untouched),
+    // never the c.value fake path: the guard compares against the multipart body itself.
     out.push({ name: c.name, label: clean(label), type, hidden: type === 'hidden', credential: cred,
-               value: cred ? (c.value ? '1' : '') : c.value });
+               value: cred ? (c.value ? '1' : '')
+                     : type === 'file' ? (c.files.length ? c.files[0].name : '') : c.value });
   }
   return { fields: out, path: location.pathname };
 }
@@ -162,6 +168,7 @@ class Executor:
 
     async def login(self, ctx: TaskContext) -> LoginResponse:
         """Log in with the profile's credential refs; sets the ``authenticated`` flag."""
+        ctx.relogin_used = False  # a fresh login owns the session-expiry grace again (6.4)
         profile = ctx.profile
         user_ref = next((n for n in profile.credential_ref_names if "user" in n), None)
         pass_ref = next((n for n in profile.credential_ref_names if "pass" in n), None)
@@ -246,6 +253,7 @@ class Executor:
                 url = (
                     f"{ctx.profile.origin}{search.path}?{search.query_param}="
                     f"{quote(req.name_normalized, safe='')}&page={page_no}"
+                    f"&page_size={search.page_size}"
                 )
                 await self._goto(ctx, url)
                 raw: list[dict[str, Any]] = await ctx.page.eval_on_selector_all(
@@ -275,6 +283,16 @@ class Executor:
                     rows.append({"id": rec_id, "name": name, "email": email})
                 if fresh == 0:
                     break
+            else:
+                # Never an empty page within the bound: the source keeps producing new rows.
+                # Stop and say so — an unbounded walk would read the application dry.
+                return FindRecordsError(
+                    error_class="app_unrecoverable",
+                    error_message=(
+                        f"page_walk_exhausted after {search.max_pages} pages "
+                        f"(page_size={search.page_size})"
+                    ),
+                )
         except ExecError as exc:
             return FindRecordsError(error_class=exc.error_class, error_message=_clip(exc.message))
         except (PlaywrightError, PlaywrightTimeout) as exc:
@@ -439,6 +457,21 @@ class Executor:
             cls, msg = self._classify(ctx, exc)
             status = "blocked" if cls in ("navigation_blocked", "network_guard") else "failed"
             return await self._result(ctx, status, error_class=cls, error_message=msg)
+        kind = await self._detect(ctx)
+        if kind is not None:
+            if kind == "session_expired" and not ctx.relogin_used:
+                # One silent pass: the orchestrator owns re-login; the worker never re-authenticates.
+                ctx.relogin_used = True
+            else:
+                ctx.locked = True  # no further action may touch the browser (SI-9)
+                return await self._result(
+                    ctx,
+                    "blocked",
+                    error_class="intervention",
+                    error_message=f"human intervention required ({kind})",
+                    intervention=Intervention(kind=kind),
+                    snapshot=False,
+                )
         if (
             ctx.last_status is not None
             and ctx.last_status >= 500
@@ -461,6 +494,7 @@ class Executor:
         error_message: str | None = None,
         record_effect: RecordEffect | None = None,
         payload_mismatch: PayloadMismatch | None = None,
+        intervention: Intervention | None = None,
         snapshot: bool = True,
     ) -> ExecutionResult:
         snap: SanitizedSnapshot | None = None
@@ -482,8 +516,17 @@ class Executor:
             observed_url_path=observed,
             record_effect=record_effect,
             payload_mismatch=payload_mismatch,
+            intervention=intervention,
             snapshot=snap,
         )
+
+    async def _detect(self, ctx: TaskContext) -> InterventionKind | None:
+        """6.4 detectors run on the raw DOM after every action, before any snapshot."""
+        try:
+            signals = await page_signals(ctx.page, ctx.profile, ctx.last_status or 200)
+        except (PlaywrightError, PlaywrightTimeout):  # page died mid-action: nothing to detect
+            return None
+        return classify(signals, authenticated=ctx.authenticated)
 
     # ---- primitives -------------------------------------------------------------------------
 

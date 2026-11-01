@@ -36,6 +36,7 @@ EXTRACT_JS = r"""
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return false;
     if (parseFloat(cs.opacity) === 0) return false;
+    if (parseFloat(cs.fontSize) === 0) return false; // font-size:0 hides glyphs from the user
     return true;
   }
   function offscreen(r) {
@@ -67,6 +68,7 @@ EXTRACT_JS = r"""
   function push(node, textLen) {
     if (!room()) return false;
     chars += textLen || 0;
+    if (chars >= MAX_CHARS) truncated = true; // the node that overflowed the budget is clipped too
     nodes.push(node);
     return true;
   }
@@ -175,12 +177,14 @@ EXTRACT_JS = r"""
       if (text && rectOk(el)) push({ kind: 'alert', text }, text.length);
       return;
     }
-    if (offscreen(el.getBoundingClientRect())) return;
+    const box = el.getBoundingClientRect();
+    if (offscreen(box)) return;
+    const zeroBox = box.width === 0 && box.height === 0; // overflow:hidden 0x0 boxes render nothing
     let run = '';
     const flush = () => {
       const text = clean(run);
       run = '';
-      if (text) push({ kind: 'text', text }, text.length);
+      if (text && !zeroBox) push({ kind: 'text', text }, text.length);
     };
     for (const c of el.childNodes) {
       if (c.nodeType === 3) run += c.nodeValue;

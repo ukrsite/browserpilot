@@ -30,6 +30,7 @@ from browserpilot.contracts.worker_rpc import (
     LoginRequest,
     SnapshotRequest,
 )
+from browserpilot.observability.redaction import configure_logging
 from browserpilot.profiles.loader import load_profiles, parse_host_allowlist
 from browserpilot.worker.contexts import ContextError, ContextManager, scrub_environment
 from browserpilot.worker.executor import ExecError, Executor
@@ -90,6 +91,7 @@ def create_app(
         )
     store = SecretStore.from_settings(settings)
     masker = Masker(store.exact_values())
+    masker.register(settings.rpc_token.get_secret_value())  # the bearer token is a worker secret
     token = settings.rpc_token.get_secret_value().encode()
     manager = ContextManager(
         profiles,
@@ -250,6 +252,10 @@ def main() -> None:
     for key in set(os.environ) - set(scrub_environment(os.environ)):
         del os.environ[key]
     settings = WorkerSettings.from_env()
+    # Worker logs carry the same exact-value secrets as its RPC responses (6.6).
+    configure_logging(
+        [settings.rpc_token.get_secret_value(), *SecretStore.from_settings(settings).exact_values()]
+    )
     app = create_app(settings)
     install_log_masking(app.state.masker)
     uvicorn.run(app, host=settings.host, port=settings.port, log_level="info")

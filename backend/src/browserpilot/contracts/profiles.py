@@ -52,7 +52,8 @@ class CustomerSearch(BaseModel):
     name_selector: str
     email_selector: str | None = None
     id_href_regex: str
-    max_pages: Annotated[int, Field(ge=1, le=50)] = 5
+    max_pages: Annotated[int, Field(ge=1, le=50)] = 10
+    page_size: Annotated[int, Field(ge=1, le=200)] = 50
 
 
 class DetectorConfig(BaseModel):

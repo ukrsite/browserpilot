@@ -36,18 +36,22 @@ def profile_config_sha256(profile: BrowserProfile) -> str:
 
 
 def _blocked_ip_literal(host: str) -> bool:
-    """True when a bare IP literal points at loopback, link-local (metadata) or reserved space.
+    """True when a bare IP literal points at link-local (metadata), unspecified, multicast,
+    reserved space, or IPv6 loopback.
 
     The process host allowlist is a name check; these addresses are refused structurally so a
     profile can never retarget the worker at link-local metadata endpoints by being allowlisted
-    under its IP.
+    under its IP. IPv4 loopback is the deliberate exception: it is the in-process dev/test
+    landing zone (the S1 smoke harness serves the mock app there), and it still has to clear
+    the allowlist. IPv6 loopback stays refused because it aliases the ``localhost`` name that
+    profiles already reach by name — a literal would only bypass name-based bookkeeping.
     """
     try:
         addr = ipaddress.ip_address(host.strip("[]"))
     except ValueError:
         return False  # a hostname, not an IP literal — the allowlist decides
     return bool(
-        addr.is_loopback
+        (addr.is_loopback and addr.version == 6)
         or addr.is_link_local
         or addr.is_unspecified
         or addr.is_multicast
