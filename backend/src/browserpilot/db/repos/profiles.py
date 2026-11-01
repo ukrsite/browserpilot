@@ -67,3 +67,19 @@ async def all_ids(conn: AsyncConnection) -> Mapping[str, str]:
     """profile id -> config_sha256 for every row (the sync audit payload)."""
     r = await conn.execute(sa.select(ProfileRow.id, ProfileRow.config_sha256))
     return {row[0]: row[1] for row in r}
+
+
+async def list_enabled(conn: AsyncConnection) -> list[dict[str, object]]:
+    """The public projection only (API 7.2): no credentials, no config, no login path."""
+    r = await conn.execute(
+        sa.select(
+            ProfileRow.id,
+            ProfileRow.display_name,
+            ProfileRow.origin,
+            ProfileRow.allowed_path_prefixes,
+            ProfileRow.default_currency,
+        )
+        .where(ProfileRow.enabled.is_(True))
+        .order_by(ProfileRow.id.asc())
+    )
+    return [dict(x) for x in r.mappings()]

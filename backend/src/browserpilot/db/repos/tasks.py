@@ -72,15 +72,33 @@ async def find_by_idempotency_key(
 
 
 async def list_tasks(
-    conn: AsyncConnection, *, status: str | None = None, limit: int = 50
+    conn: AsyncConnection,
+    *,
+    statuses: list[str] | None = None,
+    profile: str | None = None,
+    created_by: uuid.UUID | None = None,
+    partially_completed: bool | None = None,
+    needs_operator_review: bool | None = None,
+    key: tuple[object, uuid.UUID] | None = None,
+    limit: int = 50,
 ) -> list[dict[str, Any]]:
-    q = (
-        sa.select(*_COLS)
-        .order_by(Task.created_at.desc(), Task.id.desc())
-        .limit(min(max(limit, 1), 200))
-    )
-    if status:
-        q = q.where(Task.status == status)
+    """Keyset page (API 4.2): newest first on (created_at, id); ``key`` is the exclusive upper bound."""
+    q = sa.select(*_COLS)
+    if statuses:
+        q = q.where(Task.status.in_(statuses))
+    if profile is not None:
+        q = q.where(Task.target_profile == profile)
+    if created_by is not None:
+        q = q.where(Task.created_by == created_by)
+    if partially_completed is not None:
+        has_records = sa.func.coalesce(sa.func.jsonb_array_length(Task.created_records), 0) > 0
+        cond = sa.and_(Task.status != "SUCCEEDED", has_records)
+        q = q.where(cond if partially_completed else sa.not_(cond))
+    if needs_operator_review is not None:
+        q = q.where(Task.needs_operator_review.is_(needs_operator_review))
+    if key is not None:
+        q = q.where(sa.tuple_(Task.created_at, Task.id) < sa.tuple_(key[0], key[1]))
+    q = q.order_by(Task.created_at.desc(), Task.id.desc()).limit(min(max(limit, 1), 201))
     return [dict(x) for x in (await conn.execute(q)).mappings()]
 
 

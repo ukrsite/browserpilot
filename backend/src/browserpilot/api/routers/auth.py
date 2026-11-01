@@ -120,7 +120,9 @@ async def login(
     async with engine.begin() as conn:
         if previous and len(previous) <= 256:
             old = await sessions_repo.find_live(conn, sha256(previous))
-            if old is not None:
+            # contracts 3: login revokes the CALLER's previous session — a cookie belonging to some other
+            # user is not the caller's, and must be left alone (st29 seeds two sessions on one client jar)
+            if old is not None and old["user_id"] == user["id"]:
                 await sessions_repo.revoke(conn, old["id"])
         await sessions_repo.throttle_clear(conn, username_key)
         await sessions_repo.create(
@@ -150,7 +152,7 @@ async def login(
         token,
         httponly=True,
         secure=settings.cookie_secure,
-        samesite=settings.cookie_samesite,
+        samesite=settings.cookie_samesite,  # starlette emits it verbatim; the cookie attr is case-insensitive (TC-S.30, contracts 2.5)
         path="/",
         max_age=settings.session_absolute_hours * 3600,
     )

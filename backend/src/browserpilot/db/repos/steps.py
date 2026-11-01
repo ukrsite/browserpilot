@@ -15,7 +15,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from browserpilot.db.models import TaskStep
+from browserpilot.db.models import Approval, TaskStep
 
 _COLS = list(TaskStep.__table__.columns)
 
@@ -128,6 +128,43 @@ async def mark_awaiting_approval(
         expect=("proposed",),
         approval_payload_hash=approval_payload_hash,
     )
+
+
+async def page_after(
+    conn: AsyncConnection, task_id: uuid.UUID, *, after_seq: int, limit: int
+) -> list[dict[str, Any]]:
+    """Gap-free forward page for the UI poller (API 4.5), joined with the step's approval if any."""
+    r = await conn.execute(
+        sa.select(
+            *_COLS,
+            Approval.id.label("appr_id"),
+            Approval.status.label("appr_status"),
+            Approval.action_payload_hash.label("appr_hash"),
+        )
+        .outerjoin(Approval, Approval.step_id == TaskStep.id)
+        .where(TaskStep.task_id == task_id, TaskStep.seq > after_seq)
+        .order_by(TaskStep.seq.asc())
+        .limit(min(max(limit, 1), 201))
+    )
+    out: list[dict[str, Any]] = []
+    for m in r.mappings():
+        d = dict(m)
+        aid = d.pop("appr_id")
+        d["approval"] = (
+            None if aid is None else {"id": aid, "status": d.pop("appr_status"), "payload_hash": d.pop("appr_hash")}
+        )
+        if aid is None:
+            d.pop("appr_status", None)
+            d.pop("appr_hash", None)
+        out.append(d)
+    return out
+
+
+async def max_seq(conn: AsyncConnection, task_id: uuid.UUID) -> int:
+    r = await conn.execute(
+        sa.select(sa.func.coalesce(sa.func.max(TaskStep.seq), 0)).where(TaskStep.task_id == task_id)
+    )
+    return int(r.scalar_one())
 
 
 async def open_steps(conn: AsyncConnection, task_id: uuid.UUID) -> list[dict[str, Any]]:

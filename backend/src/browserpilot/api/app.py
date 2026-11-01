@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import os
 from collections.abc import AsyncIterator
@@ -10,9 +11,18 @@ from collections.abc import AsyncIterator
 from fastapi import FastAPI, Request
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 
-from browserpilot.api import errors
+from browserpilot.api import errors, rate_limit
 from browserpilot.api.middleware import ApiMiddleware
-from browserpilot.api.routers import approvals, auth, health, tasks
+from browserpilot.api.routers import (
+    approvals,
+    audit,
+    auth,
+    health,
+    profiles,
+    providers,
+    tasks,
+    verification,
+)
 from browserpilot.api.settings import ApiSettings
 from browserpilot.db.engine import current_role, make_engine
 
@@ -41,9 +51,13 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
             await engine.dispose()
             raise
         app.state.engine = engine
+        purge_task = asyncio.create_task(rate_limit.purge_loop(engine))
         try:
             yield
         finally:
+            purge_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await purge_task
             await engine.dispose()
 
     app = FastAPI(
@@ -69,7 +83,12 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(tasks.router)
+    app.include_router(tasks.snapshots_router)
     app.include_router(approvals.router)
+    app.include_router(audit.router)
+    app.include_router(verification.router)
+    app.include_router(providers.router)
+    app.include_router(profiles.router)
     app.add_middleware(ApiMiddleware, max_body_bytes=settings.max_body_bytes)
     return app
 
