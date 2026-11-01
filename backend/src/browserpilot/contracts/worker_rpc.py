@@ -29,6 +29,7 @@ ErrorClass = Literal[
     "navigation_blocked",
     "network_guard",
     "payload_mismatch",
+    "intervention",
     "locked",
     "dialog",
     "app_unreachable",
@@ -54,6 +55,7 @@ class CreateContextRequest(BaseModel):
 class CreateContextResponse(BaseModel):
     model_config = STRICT
     context_id: str
+    redactions: list[Redaction] = Field(default_factory=list)
 
 
 class ContextInfo(BaseModel):
@@ -88,6 +90,7 @@ class LoginResponse(BaseModel):
     error_message: Annotated[str, StringConstraints(max_length=300)] | None = None
     intervention: Intervention | None = None
     snapshot: SanitizedSnapshot | None = None
+    redactions: list[Redaction] = Field(default_factory=list)
 
 
 # --- describe_submit --------------------------------------------------------------------------
@@ -130,6 +133,7 @@ class DescribeSubmitResponse(BaseModel):
     form_id: str
     target: SubmitTarget
     fields: list[SubmitField]
+    redactions: list[Redaction] = Field(default_factory=list)
 
 
 # --- find_records -----------------------------------------------------------------------------
@@ -153,12 +157,14 @@ class FindRecordsResponse(BaseModel):
     model_config = STRICT
     count: Annotated[int, Field(ge=0)]
     matches: list[FoundRecord]
+    redactions: list[Redaction] = Field(default_factory=list)
 
 
 class FindRecordsError(BaseModel):
     model_config = STRICT
     error_class: ErrorClass
     error_message: Annotated[str, StringConstraints(max_length=300)]
+    redactions: list[Redaction] = Field(default_factory=list)
 
 
 # --- execute ----------------------------------------------------------------------------------

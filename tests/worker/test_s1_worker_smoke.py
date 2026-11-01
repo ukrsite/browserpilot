@@ -162,7 +162,7 @@ def _reset_mock(stack: Stack) -> None:
 def task(rpc: Rpc, request: pytest.FixtureRequest) -> Iterator[str]:
     task_id = "t-" + request.node.name.replace("_", "-")[5:45]
     created = rpc.post("/v1/contexts", {"task_id": task_id, "profile_id": "mock_business_app"})
-    assert created == {"context_id": task_id}
+    assert created == {"context_id": task_id, "redactions": []}
     yield task_id
     assert rpc.call("DELETE", f"/v1/contexts/{task_id}").status_code == 204
 
@@ -285,7 +285,11 @@ def test_tracer_flow_login_find_describe_execute(rpc: Rpc, task: str, stack: Sta
     login_via_value_ref(rpc, task, stack)
 
     beta = {"kind": "customer", "name_normalized": "beta heating"}
-    assert rpc.post(f"/v1/contexts/{task}/find_records", beta) == {"count": 0, "matches": []}
+    assert rpc.post(f"/v1/contexts/{task}/find_records", beta) == {
+        "count": 0,
+        "matches": [],
+        "redactions": [],
+    }
     acme = rpc.post(
         f"/v1/contexts/{task}/find_records",
         {"kind": "customer", "name_normalized": "acme plumbing"},

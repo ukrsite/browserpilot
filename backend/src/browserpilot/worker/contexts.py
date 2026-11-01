@@ -92,6 +92,7 @@ class TaskContext:
     gone: asyncio.Event = field(default_factory=asyncio.Event)
     locked: bool = False
     authenticated: bool = False
+    relogin_used: bool = False  # the one silent pass granted for a session-expiry landing (6.4)
     deleting: bool = False
     snapshot_seq: int = 0
     latest_seq: int = 0

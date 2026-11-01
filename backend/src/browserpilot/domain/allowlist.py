@@ -50,6 +50,11 @@ def normalize_path(raw_path: str) -> str | None:
             stack.pop()
             trailing = last
         else:
+            if ".." in part:
+                # A segment merely *containing* dot-dot ("0..", "..1") is a traversal lookalike:
+                # servers and normalisers downstream disagree about it, so nothing carrying it
+                # may be reported as an allowlisted path (TC-8.18 property).
+                return None
             stack.append(part)
             trailing = False
     return "/" + "/".join(stack) + ("/" if trailing and stack else "")

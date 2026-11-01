@@ -12,27 +12,37 @@ from __future__ import annotations
 
 import base64
 import html
+import math
 import re
 import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
 from urllib.parse import quote, quote_plus
 
+from browserpilot.domain.redaction_patterns import PATTERNS as _DOMAIN_PATTERNS
+
 REPLACEMENT = "[REDACTED]"
 MIN_SUBSTRING_LEN = 4
 
-# Local pattern set (the shared ``domain.redaction_patterns`` module is not part of S1).
+# The worker's pattern set is a superset of the shared shape catalogue (architecture 6.6 item 8):
+# the local additions are kept for their tighter boundaries, the domain ones catch shapes the
+# local file missed (short Bearer runs, key=value assignments, private key blocks).
 SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
     re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
     re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]{16,}"),
     re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{32,}(?![0-9A-Fa-f])"),
+    # 40+ base64url runs with all three classes (upper, lower, digit). A random secret encoded
+    # this way misses uppercase with probability ~(37/64)^40 ≈ 4e-10, while kebab-case ids,
+    # slugs and task names (lowercase + digits + hyphens) never carry uppercase — and the
+    # hyphen-inclusive class would otherwise shred them.
     re.compile(
-        r"(?<![A-Za-z0-9+/_=-])(?=[A-Za-z0-9+/_-]*\d)(?=[A-Za-z0-9+/_-]*[A-Za-z])"
-        r"[A-Za-z0-9+/_-]{40,}={0,2}"
+        r"(?<![A-Za-z0-9+/_=-])(?=[A-Za-z0-9+/_-]*\d)(?=[A-Za-z0-9+/_-]*[a-z])"
+        r"(?=[A-Za-z0-9+/_-]*[A-Z])[A-Za-z0-9+/_-]{40,}={0,2}"
     ),
     re.compile(r"\b[A-Za-z_][\w.-]{1,40}=[^;\s]{16,};"),
+    *(p.regex for p in _DOMAIN_PATTERNS),
 )
 
 
@@ -51,11 +61,25 @@ def _variants(value: str) -> set[str]:
         quote_plus(value),
         html.escape(value, quote=True),
         html.escape(value, quote=False),
+        value.replace("&", "&#38;")
+        .replace("<", "&#60;")
+        .replace(">", "&#62;")
+        .replace('"', "&#34;")
+        .replace("'", "&#39;"),
         base64.b64encode(raw).decode("ascii"),
         base64.urlsafe_b64encode(raw).decode("ascii"),
         base64.b64encode(raw).decode("ascii").rstrip("="),
         base64.urlsafe_b64encode(raw).decode("ascii").rstrip("="),
     }
+    # Base64 windows at every byte alignment: a secret carried inside a larger base64 blob
+    # (JSON wrapped whole) surfaces as a shift-1 or shift-2 slice, not the plain encoding. The
+    # shift-0 core is the plain encoding minus its quantum tail — shorter than the padding-stripped
+    # form when the value length is 2 mod 3, so it must be registered in its own right.
+    for shift in (0, 1, 2):
+        padded = b"\x00" * shift + raw
+        start, end = math.ceil(shift * 8 / 6), ((shift + len(raw)) * 8) // 6
+        out.add(base64.b64encode(padded).decode("ascii")[start:end])
+        out.add(base64.urlsafe_b64encode(padded).decode("ascii")[start:end])
     return {v for v in out if v}
 
 

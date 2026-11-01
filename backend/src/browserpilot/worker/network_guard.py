@@ -15,11 +15,13 @@ from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlsplit
 
 from browserpilot.domain.allowlist import Allowlist, normalize_path
+from browserpilot.domain.approval_payload import parse_form_body
 
 if TYPE_CHECKING:
     from playwright.async_api import BrowserContext, Request, Route
 
-# Hash reported when a body cannot be canonicalised (multipart): never equal to a real hash.
+# Hash reported when a body cannot be canonicalised (files, exotic types, missing boundary):
+# never equal to a real hash.
 UNVERIFIABLE_HASH = "0" * 64
 
 
@@ -103,8 +105,12 @@ class NetworkGuard:
         if armed.method == "GET":
             pairs = parse_qsl(urlsplit(request.url).query, keep_blank_values=True)
             return armed.hasher(pairs)
-        ctype = (request.headers.get("content-type") or "").lower()
-        if not ctype.startswith("application/x-www-form-urlencoded"):
-            return UNVERIFIABLE_HASH  # multipart and others: fail closed
-        body = request.post_data or ""
-        return armed.hasher(parse_qsl(body, keep_blank_values=True))
+        # The shared parser canonicalises urlencoded *and* multipart bodies (S4, C1: no second
+        # implementation). Files with real names, exotic types and missing boundaries → fail closed.
+        body = getattr(request, "post_data_buffer", None)
+        if body is None:  # test stubs and drivers without the buffer: fall back to the str body
+            body = (getattr(request, "post_data", None) or "").encode("utf-8", "replace")
+        pairs = parse_form_body(request.headers.get("content-type") or "", body)
+        if pairs is None:
+            return UNVERIFIABLE_HASH
+        return armed.hasher(pairs)

@@ -42,4 +42,5 @@ profiles:
       email_selector: "td:nth-child(3)"
       id_href_regex: '/app/customers/(?P<id>[0-9]+)'
       max_pages: 5
+      page_size: 50
     unrecoverable_errors: ["already exists", "duplicate"]
