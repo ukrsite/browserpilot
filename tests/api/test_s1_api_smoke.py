@@ -165,7 +165,9 @@ async def test_health_and_ready(app):
         assert (await c.get("/health")).json() == {"status": "ok"}
         r = await c.get("/ready")
         assert r.status_code == 200, r.text
-        assert r.json()["checks"] == {"postgres": "ok", "migrations": "ok"}
+        # S6 extends the readiness set; the S1 checks must still be green within it
+        checks = r.json()["checks"]
+        assert checks["postgres"] == "ok" and checks["migrations"] == "ok"
 
 
 async def test_login_success_sets_cookie_and_session(app, pg_port):
@@ -179,7 +181,7 @@ async def test_login_success_sets_cookie_and_session(app, pg_port):
         body = r.json()
         assert body["user"]["role"] == "operator" and body["csrf_token"]
         cookie = r.headers["set-cookie"]
-        assert "bp_session=" in cookie and "HttpOnly" in cookie and "SameSite=lax" in cookie
+        assert "bp_session=" in cookie and "HttpOnly" in cookie and "SameSite=strict" in cookie
         assert "password" not in r.text.lower()
         s = await c.get("/api/auth/session")
         assert s.status_code == 200 and s.json()["csrf_token"] == body["csrf_token"]

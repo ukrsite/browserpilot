@@ -10,6 +10,7 @@ Never touches tasks, verification reports or the audit trail.
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import sqlalchemy as sa
@@ -17,6 +18,23 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from browserpilot.db import audit
 from browserpilot.db.models import ModelCall, Snapshot
+
+
+async def get(conn: AsyncConnection, snapshot_id: uuid.UUID) -> dict[str, Any] | None:
+    """Read one snapshot row (API 5.4, bp_api SELECT). None after the retention purge."""
+    r = await conn.execute(
+        sa.select(
+            Snapshot.id,
+            Snapshot.task_id,
+            Snapshot.snapshot_seq,
+            Snapshot.content,
+            Snapshot.content_sha256,
+            Snapshot.created_at,
+            Snapshot.expires_at,
+        ).where(Snapshot.id == snapshot_id)
+    )
+    row = r.mappings().first()
+    return dict(row) if row is not None else None
 
 
 async def purge_expired(conn: AsyncConnection, *, retention_days: int) -> dict[str, Any]:

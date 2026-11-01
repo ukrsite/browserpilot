@@ -28,8 +28,8 @@ async def claim_verifying(
     """Claim one VERIFYING task (FOR UPDATE SKIP LOCKED + verify lease). Returns {id, target_profile, params} or None."""
     r = await conn.execute(
         sa.text(
-            "UPDATE tasks SET verify_lease_owner = :instance, verify_lease_expires_at = now() + make_interval(secs => :ttl) "
-            "WHERE id = (SELECT id FROM tasks WHERE status = 'VERIFYING' "
+            "UPDATE public.tasks SET verify_lease_owner = :instance, verify_lease_expires_at = now() + make_interval(secs => :ttl) "
+            "WHERE id = (SELECT id FROM public.tasks WHERE status = 'VERIFYING' "
             "            AND (verify_lease_expires_at IS NULL OR verify_lease_expires_at < now()) "
             "            ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) "
             "RETURNING id, target_profile, params"
@@ -49,7 +49,7 @@ async def renew_lease(
 ) -> bool:
     r = await conn.execute(
         sa.text(
-            "UPDATE tasks SET verify_lease_expires_at = now() + make_interval(secs => :ttl) "
+            "UPDATE public.tasks SET verify_lease_expires_at = now() + make_interval(secs => :ttl) "
             "WHERE id = :id AND verify_lease_owner = :instance AND status = 'VERIFYING' RETURNING id"
         ),
         {"id": task_id, "instance": instance, "ttl": ttl_seconds},
@@ -61,7 +61,7 @@ async def record_ids(conn: AsyncConnection, task_id: uuid.UUID) -> list[dict[str
     """The verifier's record ids come from task_records, never from tasks.created_records."""
     r = await conn.execute(
         sa.text(
-            "SELECT kind, record_id, dispatched_at, observed_at FROM task_records WHERE task_id = :t ORDER BY observed_at"
+            "SELECT kind, record_id, dispatched_at, observed_at FROM public.task_records WHERE task_id = :t ORDER BY observed_at"
         ),
         {"t": task_id},
     )
@@ -69,7 +69,7 @@ async def record_ids(conn: AsyncConnection, task_id: uuid.UUID) -> list[dict[str
 
 
 _COMPLETE = sa.text(
-    "SELECT verifier_complete(:t, CAST(:overall AS verification_overall), :safety, :checks, :ident, :started)"
+    "SELECT public.verifier_complete(:t, CAST(:overall AS verification_overall), :safety, :checks, :ident, :started)"
 ).bindparams(
     sa.bindparam("t", type_=pg.UUID(as_uuid=True)),
     sa.bindparam("overall", type_=sa.Text),
@@ -108,7 +108,7 @@ async def complete(
 async def beat(conn: AsyncConnection, instance: str) -> None:
     await conn.execute(
         sa.text(
-            "INSERT INTO service_heartbeats (service, instance, beat_at) VALUES ('verifier', :i, now()) "
+            "INSERT INTO public.service_heartbeats (service, instance, beat_at) VALUES ('verifier', :i, now()) "
             "ON CONFLICT (service) DO UPDATE SET instance = EXCLUDED.instance, beat_at = now()"
         ),
         {"i": instance},
@@ -119,7 +119,7 @@ async def get_report(conn: AsyncConnection, task_id: uuid.UUID) -> dict[str, Any
     r = await conn.execute(
         sa.text(
             "SELECT id, task_id, scope, overall, safety_violation, checks, verifier_identity, started_at, completed_at "
-            "FROM verification_reports WHERE task_id = :t"
+            "FROM public.verification_reports WHERE task_id = :t"
         ),
         {"t": task_id},
     )

@@ -94,6 +94,49 @@ async def list_pending(conn: AsyncConnection, limit: int = 100) -> list[dict[str
     return [dict(x) for x in r.mappings()]
 
 
+async def list_approvals(
+    conn: AsyncConnection,
+    *,
+    statuses: list[str] | None = None,
+    task_id: uuid.UUID | None = None,
+    cursor: tuple[int, datetime, uuid.UUID] | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """Two-section keyset page (API 4.3): pending first, oldest-first on (requested_at, id); then decided,
+    newest-first on (coalesce(decided_at, requested_at), id). ``cursor`` is ``(section, key, id)`` where
+    ``section`` is 0 for pending and 1 for decided; it is the exclusive position marker."""
+    q = sa.select(*_COLS)
+    if statuses:
+        q = q.where(Approval.status.in_(statuses))
+    if task_id is not None:
+        q = q.where(Approval.task_id == task_id)
+    pend = sa.case((Approval.status == "pending", 0), else_=1)
+    pasc = sa.case((Approval.status == "pending", Approval.requested_at))
+    pasc_id = sa.case((Approval.status == "pending", Approval.id))
+    pdesc = sa.case(
+        (Approval.status == "pending", None),
+        else_=sa.func.coalesce(Approval.decided_at, Approval.requested_at),
+    )
+    pdesc_id = sa.case((Approval.status == "pending", None), else_=Approval.id)
+    if cursor is not None:
+        section, k, cid = cursor
+        if section == 0:
+            q = q.where(sa.or_(pend == 1, sa.tuple_(Approval.requested_at, Approval.id) > sa.tuple_(k, cid)))
+        else:
+            q = q.where(sa.and_(pend == 1, sa.tuple_(pdesc, Approval.id) < sa.tuple_(k, cid)))
+    q = (
+        q.order_by(
+            pend.asc(),
+            pasc.asc().nulls_last(),
+            pasc_id.asc().nulls_last(),
+            pdesc.desc().nulls_last(),
+            pdesc_id.desc().nulls_last(),
+        )
+        .limit(min(max(limit, 1), 201))
+    )
+    return [dict(x) for x in (await conn.execute(q)).mappings()]
+
+
 _DECIDE = sa.text("SELECT approval_decide(:tok, :csrf, :appr, :dec, :h, :reason)").bindparams(
     sa.bindparam("tok", type_=pg.BYTEA),
     sa.bindparam("csrf", type_=pg.BYTEA),

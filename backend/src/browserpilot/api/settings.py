@@ -19,7 +19,7 @@ class ApiSettings(BaseModel):
     database_url: SecretStr  # BP_API_DATABASE_URL, postgresql+asyncpg://bp_api:...
     public_origin: str = "http://localhost:3000"  # BP_API_PUBLIC_ORIGIN (CSRF Origin check)
     cookie_secure: bool = True  # BP_API_COOKIE_SECURE=false only for http localhost
-    cookie_samesite: Literal["lax", "strict"] = "lax"  # BP_API_COOKIE_SAMESITE
+    cookie_samesite: Literal["lax", "strict"] = "strict"  # BP_API_COOKIE_SAMESITE (S6: cross-site posts must not carry the session)
     max_steps: int = Field(40, ge=1, le=100)  # BP_API_MAX_STEPS
     max_wall_clock_seconds: int = Field(600, ge=30, le=3600)  # BP_API_MAX_WALL_CLOCK_SECONDS
     max_consecutive_failures: int = Field(3, ge=1, le=10)  # BP_API_MAX_CONSECUTIVE_FAILURES

@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from browserpilot.db.engine import current_role, make_engine
 from browserpilot.db.repos import verification as verification_repo
-from browserpilot.verifier.checks import run_customer_checks
+from browserpilot.verifier.checks import run_checks
 from browserpilot.verifier.client import MockVerifyClient
 from browserpilot.verifier.settings import VerifierSettings
 
@@ -93,12 +93,15 @@ class VerifierService:
         started = datetime.now(UTC)
         async with self.engine.begin() as conn:
             claimed = await verification_repo.claim_verifying(conn, self.settings.instance_id)
+            # the heartbeat rides the claim transaction: an instance that only ever calls verify_one
+            # (no start()) still identifies itself in service_heartbeats (TC-26.2 restart half)
+            await verification_repo.beat(conn, self.settings.instance_id)
             if claimed is None:
                 return False
             records = await verification_repo.record_ids(conn, claimed["id"])
         task_id = claimed["id"]
         params: dict[str, Any] = claimed["params"] or {}
-        overall, safety, checks = await run_customer_checks(
+        overall, safety, checks = await run_checks(
             self.client, params, records, skew_seconds=self.settings.freshness_skew_seconds
         )
         async with self.engine.begin() as conn:

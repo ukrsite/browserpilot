@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -25,6 +28,33 @@ def ts(value: datetime | None) -> str | None:
     if value is None:
         return None
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def parse_ts(value: str) -> datetime:
+    """Inverse of :func:`ts` (also accepts other RFC 3339 forms); raises ValueError on garbage."""
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def encode_cursor(payload: Any) -> str:
+    """base64url(JSON) keyset marker (API 3.5), no padding."""
+    raw = json.dumps(payload, separators=(",", ":"), default=str).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def decode_cursor(value: str, path: str = "cursor") -> Any:
+    try:
+        return json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
+    except (binascii.Error, ValueError, UnicodeDecodeError) as exc:
+        raise ApiError(
+            422,
+            "VALIDATION_ERROR",
+            "The request is invalid.",
+            details={
+                "fields": [
+                    {"path": path, "code": "invalid_cursor", "message": "cursor is not a valid page marker"}
+                ]
+            },
+        ) from exc
 
 
 def get_settings(request: Request) -> ApiSettings:
@@ -58,15 +88,43 @@ class SessionInfo:
         return sha256(self.token)
 
 
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def route_template(request: Request) -> str:
+    """``"POST /api/tasks/{task_id}/cancel"`` — the routed path TEMPLATE, so an audit payload can never
+    carry a resource uuid (route resolution already happened when dependencies run)."""
+    route = request.scope.get("route")
+    path = getattr(route, "path", None) or request.url.path
+    return f"{request.method} {path}"
+
+
+async def _audit_anonymous_denied(request: Request, engine: AsyncEngine) -> None:
+    """PRD FR-62: a refused WRITE attempt with no valid session is still audited, with NULL actor_user_id."""
+    if request.method not in _MUTATING_METHODS:
+        return
+    async with engine.begin() as conn:
+        await audit.append(
+            conn,
+            task_id=None,
+            actor="user",
+            event_type="access.denied",
+            payload={"route": route_template(request), "role": None},
+            actor_user_id=None,
+        )
+
+
 async def require_session(request: Request, settings: Settings, engine: Engine) -> SessionInfo:
     token = request.cookies.get(COOKIE_NAME)
-    if not token or len(token) > 256:
+    row: dict[str, Any] | None = None
+    if token and len(token) <= 256:
+        async with engine.begin() as conn:
+            row = await sessions_repo.find_live(conn, sha256(token))
+            if row is not None:
+                await sessions_repo.touch(conn, row["id"], settings.session_idle_minutes)
+    if row is None:
+        await _audit_anonymous_denied(request, engine)
         raise ApiError(401, "UNAUTHENTICATED", "Authentication required.")
-    async with engine.begin() as conn:
-        row: dict[str, Any] | None = await sessions_repo.find_live(conn, sha256(token))
-        if row is None:
-            raise ApiError(401, "UNAUTHENTICATED", "Authentication required.")
-        await sessions_repo.touch(conn, row["id"], settings.session_idle_minutes)
     return SessionInfo(
         id=row["id"],
         user_id=row["user_id"],
@@ -80,15 +138,16 @@ async def require_session(request: Request, settings: Settings, engine: Engine) 
     )
 
 
-async def audit_denied(engine: AsyncEngine, sess: SessionInfo, what: str) -> None:
-    """access.denied in its own transaction (the request itself fails)."""
+async def audit_denied(engine: AsyncEngine, sess: SessionInfo, route: str) -> None:
+    """access.denied in its own transaction (the request itself fails). ``route`` is a route TEMPLATE —
+    a resolved path could leak resource uuids into the audit trail."""
     async with engine.begin() as conn:
         await audit.append(
             conn,
             task_id=None,
             actor="user",
             event_type="access.denied",
-            payload={"attempted": what, "role": sess.role},
+            payload={"route": route, "role": sess.role},
             actor_user_id=sess.user_id,
         )
 
@@ -102,7 +161,7 @@ async def require_operator_mutation(
     """Session (401) -> Origin + CSRF (403 CSRF_FAILED) -> operator role (403 FORBIDDEN + access.denied)."""
     check_csrf(request, settings.public_origin, sess.csrf_hash)
     if sess.role != "operator" or sess.session_role != "operator":
-        await audit_denied(engine, sess, f"{request.method} {request.url.path}")
+        await audit_denied(engine, sess, route_template(request))
         raise ApiError(403, "FORBIDDEN", "Your role may not perform this action.")
     return sess
 
