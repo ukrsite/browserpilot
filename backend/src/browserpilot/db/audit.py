@@ -20,6 +20,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import sqlalchemy as sa
@@ -66,6 +67,43 @@ async def append(
         },
     )
     return int(res.scalar_one())
+
+
+# ------------------------------------------------------------------ audit spool (S7b, architecture 678)
+#
+# When the POST-EXECUTION result transaction cannot be committed even after retries, the task is failed
+# AUDIT_WRITE_FAILED with needs_operator_review and the events that the lost transaction would have written
+# are spooled to ``<spool_dir>/<task_id>.jsonl`` so the operator can replay them. Writing the spool must never
+# raise: a full/detached volume cannot be allowed to replace a fail-closed FAILED transition with a crash.
+
+
+def spool_event(
+    spool_dir: str,
+    *,
+    task_id: uuid.UUID | None,
+    actor: str,
+    event_type: str,
+    payload: dict[str, Any],
+    step_id: uuid.UUID | None = None,
+) -> bool:
+    """Append one event as a JSON line; True on success, False when the spool is unwritable (never raises)."""
+    record = {
+        "task_id": None if task_id is None else str(task_id),
+        "step_id": None if step_id is None else str(step_id),
+        "actor": actor,
+        "event_type": event_type,
+        "payload": payload,
+        "spooled_at": datetime.now(UTC).isoformat(),
+    }
+    try:
+        target = Path(spool_dir)
+        target.mkdir(parents=True, exist_ok=True)
+        name = str(task_id) if task_id is not None else "system"
+        with (target / f"{name}.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, sort_keys=True, default=str) + "\n")
+        return True
+    except OSError:
+        return False
 
 
 # ------------------------------------------------------------------ hash chain, recomputed in Python (TC-13.14, SI-24)

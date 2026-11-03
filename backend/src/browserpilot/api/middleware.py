@@ -9,9 +9,19 @@ import uuid
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from browserpilot.api.errors import envelope
+from browserpilot.observability.redaction import id_scope
 
 _RID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 _BODY_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# a task-scoped request carries its task id in the path; bind it for the log identity layer (N.16)
+_UUID = r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}"
+_TASK_PATH = re.compile(rf"^/api/tasks/({_UUID})(?:/|$)")
+
+
+def _ids(scope: Scope, rid: str) -> dict[str, str | None]:
+    m = _TASK_PATH.match(scope.get("path", ""))
+    tid = m.group(1) if m else None
+    return {"request_id": rid, "task_id": tid, "correlation_id": tid}
 
 
 class ApiMiddleware:
@@ -81,6 +91,8 @@ class ApiMiddleware:
                     return {"type": "http.request", "body": buffered, "more_body": False}
                 return await receive()
 
-            await self.app(scope, replay, send_wrapped)
+            with id_scope(**_ids(scope, rid)):
+                await self.app(scope, replay, send_wrapped)
             return
-        await self.app(scope, receive, send_wrapped)
+        with id_scope(**_ids(scope, rid)):
+            await self.app(scope, receive, send_wrapped)

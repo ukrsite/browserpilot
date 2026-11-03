@@ -67,12 +67,18 @@ class ScriptSwitch:
         self._applied: dict[str, str] = dict(DEFAULT_ENV)
         self._dirty = False
         self._wire_port: str | None = None
+        # True when the last use()/custom() actually recreated the container (S7b: the hash-skip path means
+        # callers cannot tell a switch from a no-op, and a submit during a recreate window can land on the
+        # previous instance, whose environment points at a different script -- tests wait on startup recovery
+        # only when a recreate happened).
+        self.last_recreated = False
 
     # ------------------------------------------------------------------ internals
 
     def _recreate(self, env: dict[str, str]) -> None:
         full = {**DEFAULT_ENV, **env}
         if full == self._applied:
+            self.last_recreated = False
             return  # hash-compare skip: identical config, container already in that state
         proc = subprocess.run(
             [*self._stack.base, "up", "-d", "--no-deps", "--force-recreate", "orchestrator"],
@@ -83,6 +89,7 @@ class ScriptSwitch:
             raise RuntimeError(f"SP: force-recreate orchestrator failed: {proc.stderr[-2000:]}")
         self._applied = full
         self._dirty = full != DEFAULT_ENV
+        self.last_recreated = True
 
     def _wire_base(self) -> str:
         if self._wire_port is None:

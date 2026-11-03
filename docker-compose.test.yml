@@ -15,10 +15,15 @@ services:
       - audit_spool:/var/lib/browserpilot/audit_spool
       - ./config/profiles.yaml:/config/profiles.yaml:ro
       - ./tests/fixtures/scripts:/scripts:ro
+      # S7b barrier points (plugins/barriers.py + the fake provider's barrier hook): a script step carrying
+      # {"barrier": "<name>"} parks there; the test releases it (<name>.go) or hard-exits the process
+      # (<name>.exit) from the host through this bind. reports/ is gitignored; 0o777 so both sides may write.
+      - ./reports/barriers:/var/lib/browserpilot/barriers
     depends_on:
       tap: { condition: service_healthy }
       wire-mock: { condition: service_healthy }
     environment:
+      BP_ORCH_BARRIER_DIR: /var/lib/browserpilot/barriers
       # S7a (SP:*): the scripted defaults keep every pre-S7a test byte-identical; the SP fixture plugin
       # switches provider/script/base-urls by force-recreating this service with shell-env overrides
       # (shell env wins over --env-file for compose interpolation).
@@ -29,6 +34,17 @@ services:
       BP_ORCH_ANTHROPIC_BASE_URL: ${BP_ORCH_ANTHROPIC_BASE_URL:-}   # no real host in test config (SI-11); WIRE sets http://wire-mock:9911 explicitly
       BP_ORCH_OPENAI_BASE_URL: ${BP_ORCH_OPENAI_BASE_URL:-}
       BP_ORCH_OPENAI_STRUCTURED_MODE: ${BP_ORCH_OPENAI_STRUCTURED_MODE:-tools}
+      # S7b timing knobs (plan QA 2.5, D-4): the orchestrator reads these only through settings.from_env, and
+      # the file never referenced them before -- so sp.use(LEASE_TTL_SECONDS=.../WORKER_TIMEOUT_SECONDS=.../
+      # SWEEP_SECONDS=...) silently changed nothing. Shell env beats --env-file here, and --env-file (compose-test.env)
+      # carries the stock fast cadence; the *_SECONDS spelling is used for poll on purpose: env-file's BP_ORCH_
+      # POLL_MS would take precedence over sp.use(POLL_SECONDS=...) inside settings (QA 2.5) and defeat the
+      # widened-poll races (TC-6.20). Defaults match the settings class so the base stack is unchanged.
+      BP_ORCH_POLL_SECONDS: ${BP_ORCH_POLL_SECONDS:-0.2}
+      BP_ORCH_SWEEP_SECONDS: ${BP_ORCH_SWEEP_SECONDS:-2}
+      BP_ORCH_LEASE_TTL_SECONDS: ${BP_ORCH_LEASE_TTL_SECONDS:-30}
+      BP_ORCH_WORKER_TIMEOUT_SECONDS: ${BP_ORCH_WORKER_TIMEOUT_SECONDS:-60}
+      BP_ORCH_STATUS_SECONDS: ${BP_ORCH_STATUS_SECONDS:-10}
 
   # WIRE (S7a, TC-11.2-11.4 / TC-A.09): real Anthropic/OpenAI adapters pointed here instead of a mock at
   # import time -- the traffic is genuine SDK-over-HTTP. Serves the scripted engine (tests/fixtures/wire_server)

@@ -21,7 +21,7 @@ from browserpilot.db import audit
 from browserpilot.db.repos import tasks as tasks_repo
 from browserpilot.domain.params_rules import customer_decision, match_customers
 from browserpilot.orchestrator import redaction_sink
-from browserpilot.orchestrator.worker_client import WorkerClient
+from browserpilot.orchestrator.worker_client import WorkerClient, WorkerError
 
 
 @dataclass(frozen=True)
@@ -42,10 +42,28 @@ async def run_find_customer(
         name_normalized=params.customer.name_normalized,
         email=params.customer.email,
     )
-    result = await worker.find_records(task_id, req)
-    redaction_sink.absorb_worker(result.redactions)
-    if isinstance(result, FindRecordsError):
-        return FindOutcome(None, error=result.error_class)
+    error_class: str | None = None
+    try:
+        result = await worker.find_records(task_id, req)
+    except WorkerError as exc:
+        # transport failure of the lookup RPC (TC-3.5c/3.7): still "not a step" -- one audited failed
+        # attempt the caller bounds and retries; ``worker_*`` never collides with the app_* class prefix.
+        error_class = "worker_timeout" if getattr(exc, "timeout", False) else "worker_unreachable"
+    else:
+        redaction_sink.absorb_worker(result.redactions)
+        if isinstance(result, FindRecordsError):
+            error_class = result.error_class
+    if error_class is not None:
+        async with engine.begin() as conn:
+            await audit.append(
+                conn,
+                task_id=task_id,
+                actor="system",
+                event_type="system.find_customer",
+                payload={"count": None, "customer_id": None, "decision": None, "error": error_class},
+            )
+            await redaction_sink.flush(conn, task_id=task_id)
+        return FindOutcome(None, error=error_class)
 
     rows: list[dict[str, Any]] = [m.model_dump() for m in result.matches]
     # defence in depth: re-apply the shared FR-54 exact match to what the worker returned

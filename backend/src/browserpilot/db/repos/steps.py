@@ -15,7 +15,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from browserpilot.db.models import Approval, TaskStep
+from browserpilot.db.models import Approval, TaskStep, step_state_t
 
 _COLS = list(TaskStep.__table__.columns)
 
@@ -158,6 +158,25 @@ async def page_after(
             d.pop("appr_hash", None)
         out.append(d)
     return out
+
+
+async def close_dispatched(conn: AsyncConnection, task_id: uuid.UUID) -> int:
+    """Janitor rule (plan S7b): every ``dispatched`` step of a dead run is closed — a SENSITIVE step to
+    ``outcome_unknown`` (its effect may exist in the target app), a non-sensitive one to ``failed``.
+    Returns the number of closed rows."""
+    return (
+        await conn.execute(
+            sa.update(TaskStep)
+            .where(TaskStep.task_id == task_id, TaskStep.state == "dispatched")
+            .values(
+                state=sa.case(
+                    (TaskStep.policy_class == "sensitive", sa.cast(sa.literal("outcome_unknown"), step_state_t)),
+                    else_=sa.cast(sa.literal("failed"), step_state_t),
+                ),
+                finished_at=sa.func.now(),
+            )
+        )
+    ).rowcount
 
 
 async def max_seq(conn: AsyncConnection, task_id: uuid.UUID) -> int:

@@ -256,6 +256,15 @@ class Executor:
                     f"&page_size={search.page_size}"
                 )
                 await self._goto(ctx, url)
+                if ctx.last_status is not None and ctx.last_status >= 500:
+                    # An error page must not read as "no results": an empty table and a server error
+                    # are different facts (TC-3.5a). Fail the lookup the same way the execute path
+                    # fails a 5xx navigation, so the orchestrator retries it as a failed attempt.
+                    return FindRecordsError(
+                        error_class="app_5xx",
+                        error_message=f"application returned HTTP {ctx.last_status}",
+                        pages_visited=page_no,
+                    )
                 raw: list[dict[str, Any]] = await ctx.page.eval_on_selector_all(
                     search.row_selector,
                     """(rows, cfg) => rows.map((r) => {

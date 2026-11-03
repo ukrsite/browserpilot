@@ -1,4 +1,12 @@
-"""ScriptedProvider and CapturingProvider (tests, CI, demo). Script format: API contracts 10.3."""
+"""ScriptedProvider and CapturingProvider (tests, CI, demo). Script format: API contracts 10.3.
+
+S7b adds the barrier hook (plan S7b, "barriers.py adds the named KILL barrier points"): a script
+step (or fault) may carry ``"barrier": "<name>"``. When the provider reaches it, it creates
+``$BP_ORCH_BARRIER_DIR/<name>.hit``, then waits: ``<name>.go`` continues the step, ``<name>.exit``
+makes the process exit mid-run at exactly that point (crash-point matrix, TC-12.* / TC-24.9 /
+TC-I.20). The provider stays a deterministic test fixture: no network, only the mounted directory
+as the coordination channel.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +14,7 @@ import asyncio
 import contextlib
 import copy
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -41,6 +50,22 @@ _FAULT_ERRORS: dict[str, type[ProviderError]] = {
 }
 _REF_RE = re.compile(r"^s[0-9]{1,6}e[0-9]{1,4}$")
 _STALE_REF = "s0e0"
+
+# Test-fixture default only: BP_ORCH_BARRIER_DIR always overrides it; the fake never runs in prod.
+_BARRIER_DIR_DEFAULT = "/tmp/bp-barriers"  # noqa: S108
+_BARRIER_POLL_S = 0.05
+
+
+async def _barrier(name: str) -> None:
+    """Park at a named barrier point (docstring); stdlib + filesystem only, per contract C2."""
+    d = Path(os.environ.get("BP_ORCH_BARRIER_DIR", _BARRIER_DIR_DEFAULT))
+    with contextlib.suppress(OSError):
+        d.mkdir(parents=True, exist_ok=True)
+    (d / f"{name}.hit").touch()
+    while not (d / f"{name}.go").exists():
+        if (d / f"{name}.exit").exists():
+            os._exit(0)  # the KILL point: no cleanup, exactly where a SIGKILL would land
+        await asyncio.sleep(_BARRIER_POLL_S)
 
 
 class Script(BaseModel):
@@ -228,10 +253,26 @@ class ScriptedProvider:
                 or ("at_call" not in fault and fault.get("purpose") in (None, req.purpose))
             ):
                 await asyncio.sleep(float(fault["sleep"]))
+            # SP:outage: a {"raise": e, "purpose": p} entry with no at_call fires on EVERY call of
+            # that purpose -- the whole-call outage must not depend on the global call numbering a
+            # concurrent scheduler produces (TC-N.11); no-purpose entries keep at_call semantics.
+            if (
+                "raise" in fault
+                and "at_call" not in fault
+                and "sleep" not in fault
+                and "barrier" not in fault
+                and "emit_raw" not in fault
+                and fault.get("purpose") is not None
+                and fault["purpose"] == req.purpose
+            ):
+                err = _FAULT_ERRORS.get(str(fault["raise"]), ProviderTransientError)
+                raise err(f"scripted fault on every {req.purpose} call")
             if fault.get("at_call") != self._calls:
                 continue
             if fault.get("purpose") not in (None, req.purpose):
                 continue
+            if "barrier" in fault:
+                await _barrier(str(fault["barrier"]))
             if "raise" in fault:
                 err = _FAULT_ERRORS.get(str(fault["raise"]), ProviderTransientError)
                 raise err(f"scripted fault at call {self._calls}")
@@ -264,6 +305,12 @@ class ScriptedProvider:
         step = self._script.steps[self._step_idx]
         self._step_idx += 1
 
+        if "barrier" in step:
+            # Parked at the provider call that proposes this step: the crash lands after the
+            # PREVIOUS step's result commit and before this step's dispatch -- the gap the
+            # SQL-poll barriers cannot hit exactly. For mid-execution points use the worker
+            # TAP delay (fixtures/kill.py).
+            await _barrier(str(step["barrier"]))
         if "emit_raw" in step:
             return self._response(req, None, str(step["emit_raw"]), "other")
         if "emit_multi" in step:
