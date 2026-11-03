@@ -17,7 +17,7 @@ from tests.fixtures.plugins.db_roles import sha
 pytestmark = [pytest.mark.db, pytest.mark.sec]
 
 
-@pytest.mark.tc("TC-A.26")
+@pytest.mark.tc("TC-A.26", "TC-I.18", "TC-S.17")
 def test_orchestrator_identity_cannot_forge_a_decision_or_a_session(scn, SQLX):
     x = SQLX
     t = scn.task(state="AWAITING_APPROVAL")

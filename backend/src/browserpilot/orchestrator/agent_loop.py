@@ -15,7 +15,7 @@ import hashlib
 import logging
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -42,6 +42,7 @@ from browserpilot.db import audit, queue
 from browserpilot.db.models import Task
 from browserpilot.db.repos import approvals as approvals_repo
 from browserpilot.db.repos import model_calls as model_calls_repo
+from browserpilot.db.repos import snapshots as snapshots_repo
 from browserpilot.db.repos import steps as steps_repo
 from browserpilot.db.repos import task_records as task_records_repo
 from browserpilot.db.repos import tasks as tasks_repo
@@ -61,6 +62,7 @@ from browserpilot.domain.validation import (
     validate_action,
 )
 from browserpilot.orchestrator import approvals as approvals_flow
+from browserpilot.orchestrator import redaction_sink
 from browserpilot.orchestrator.find_customer import run_find_customer
 from browserpilot.orchestrator.llm.context_builder import ContextBuilder
 from browserpilot.orchestrator.llm.gateway import GatewayCall, LLMGateway
@@ -73,6 +75,13 @@ from browserpilot.orchestrator.worker_client import (
 )
 
 log = logging.getLogger(__name__)
+
+
+def _sink_snapshot(snap: SanitizedSnapshot) -> SanitizedSnapshot:
+    """Queue the worker's snapshot mask count for the ``redaction.applied`` audit (plan S7a)."""
+    if snap.redactions.count:
+        redaction_sink.on_redaction("worker_mask", int(snap.redactions.count))
+    return snap
 
 
 @dataclass
@@ -128,6 +137,7 @@ class AgentRunner:
         poll_s: float = 1.0,
         heartbeat_s: float = queue.HEARTBEAT_SECONDS,
         keepalive_s: float = 60.0,
+        lease_ttl_s: int = queue.LEASE_TTL_SECONDS,
     ) -> None:
         self._engine = engine
         self._worker = worker
@@ -139,50 +149,59 @@ class AgentRunner:
         self._poll = poll_s
         self._heartbeat = heartbeat_s
         self._keepalive = keepalive_s
+        self._lease_ttl = lease_ttl_s
 
     # ------------------------------------------------------------------ entry point
 
     async def run_task(self, task_id: uuid.UUID) -> None:
         beat = asyncio.create_task(self._beat(task_id))
-        try:
-            run = await self._load(task_id)
-            if run is None:
-                return
-            await self._worker.create_context(task_id, run.profile.id)
-            await self._initial_snapshot(run)
-            await self._loop(run)
-        except asyncio.CancelledError:
-            raise
-        except WorkerError as exc:
-            log.warning("worker failure for task %s: %s", task_id, exc)
-            await self.fail_current(
-                task_id,
-                FailureReason.WORKER_INTERRUPTED,
-                "The browser worker became unavailable.",
-                review="worker became unavailable",
-            )
-        except Exception:
-            log.exception("run_task crashed for task %s", task_id)
-            await self.fail_current(
-                task_id,
-                FailureReason.INFRASTRUCTURE_UNAVAILABLE,
-                "The orchestrator hit an internal error.",
-            )
-        finally:
-            beat.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await beat
+        with redaction_sink.collect():
             try:
-                await self._worker.delete_context(task_id)
+                run = await self._load(task_id)
+                if run is None:
+                    return
+                ctx = await self._worker.create_context(task_id, run.profile.id)
+                redaction_sink.absorb_worker(ctx.redactions)
+                await self._initial_snapshot(run)
+                await self._loop(run)
+            except asyncio.CancelledError:
+                raise
             except WorkerError as exc:
-                log.warning("context delete failed for task %s: %s", task_id, exc)
+                log.warning("worker failure for task %s: %s", task_id, exc)
+                await self.fail_current(
+                    task_id,
+                    FailureReason.WORKER_INTERRUPTED,
+                    "The browser worker became unavailable.",
+                    review="worker became unavailable",
+                )
+            except Exception:
+                log.exception("run_task crashed for task %s", task_id)
+                await self.fail_current(
+                    task_id,
+                    FailureReason.INFRASTRUCTURE_UNAVAILABLE,
+                    "The orchestrator hit an internal error.",
+                )
+            finally:
+                beat.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await beat
+                try:
+                    await self._worker.delete_context(task_id)
+                except WorkerError as exc:
+                    log.warning("context delete failed for task %s: %s", task_id, exc)
+                # any redaction the per-step transactions did not already audit reaches the chain here
+                with contextlib.suppress(Exception):
+                    async with self._engine.begin() as conn:
+                        await redaction_sink.flush(conn, task_id=task_id)
 
     async def _beat(self, task_id: uuid.UUID) -> None:
         while True:
             await asyncio.sleep(self._heartbeat)
             try:
                 async with self._engine.begin() as conn:
-                    if not await queue.heartbeat_run_lease(conn, task_id, self._instance):
+                    if not await queue.heartbeat_run_lease(
+                        conn, task_id, self._instance, ttl_seconds=self._lease_ttl
+                    ):
                         log.warning("run lease lost for task %s", task_id)
             except Exception:
                 log.exception("run lease heartbeat failed for task %s", task_id)
@@ -219,7 +238,7 @@ class AgentRunner:
 
     async def _initial_snapshot(self, run: RunState) -> None:
         """A fresh context must start on the login page; if the worker hands back a blank page, navigate there."""
-        snap = await self._worker.snapshot(run.task_id)
+        snap = _sink_snapshot(await self._worker.snapshot(run.task_id))
         if not run.allowlist.path_allowed(snap.page.path):
             step_id = uuid.uuid4()  # a system navigation, not a model step: no task_steps row
             async with self._engine.begin() as conn:
@@ -237,8 +256,10 @@ class AgentRunner:
                     action=Navigate(type="navigate", url=run.profile.login_url),
                 ),
             )
-            snap = result.snapshot or await self._worker.snapshot(run.task_id)
+            redaction_sink.absorb_worker(result.redactions)
+            snap = _sink_snapshot(result.snapshot or await self._worker.snapshot(run.task_id))
         run.snapshot = snap
+        await self._persist_snapshot(run.task_id, snap)
 
     # ------------------------------------------------------------------ the loop
 
@@ -251,7 +272,8 @@ class AgentRunner:
             if await self._limits_hit(run, row):
                 return
             if run.snapshot is None:
-                run.snapshot = await self._worker.snapshot(task_id)
+                run.snapshot = _sink_snapshot(await self._worker.snapshot(task_id))
+                await self._persist_snapshot(task_id, run.snapshot)
 
             if run.authenticated and run.find_result is None:
                 outcome = await run_find_customer(self._worker, self._engine, task_id, run.params)
@@ -345,6 +367,7 @@ class AgentRunner:
         if call.error is not None:
             async with self._engine.begin() as conn:
                 await self._model_call(conn, task_id, None, "provider_error", call)
+                await redaction_sink.flush(conn, task_id=task_id)
             await self._fail_running(
                 task_id, FailureReason.MODEL_PROVIDER_ERROR, "The model provider is unavailable."
             )
@@ -354,6 +377,7 @@ class AgentRunner:
         if parsed is None and call.response.stop_reason == "end_turn":
             async with self._engine.begin() as conn:
                 await self._model_call(conn, task_id, None, "plan_exhausted", call)
+                await redaction_sink.flush(conn, task_id=task_id)
             await self._fail_running(
                 task_id,
                 FailureReason.PLAN_EXHAUSTED,
@@ -404,11 +428,14 @@ class AgentRunner:
             )
         )
         if action is not None:
-            stored = redact_action_for_storage(action, run.snapshot)
+            # the shape pass runs on the stored copy too: model-proposed text (a reflected sk-… canary)
+            # must never be persisted raw in the step row or its audit event (TC-9.10, NFR-8).
+            clean, _n = self._redactor.redact_json(redact_action_for_storage(action, run.snapshot))
+            stored = clean if isinstance(clean, dict) else {"redacted_text": "unserialisable proposal"}
         else:
             stored = self._redact_raw(raw_action, call)
         errors = [e.model_dump() for e in result.errors]
-        rationale = getattr(action, "rationale", None) if action is not None else None
+        rationale = stored.get("rationale") if isinstance(stored, dict) else None
 
         async with self._engine.begin() as conn:
             seq = await steps_repo.next_seq(conn, task_id)
@@ -427,7 +454,8 @@ class AgentRunner:
                 rationale=rationale,
                 resolved_target=self._resolved_target(action, run.snapshot),
             )
-            await self._model_call(conn, task_id, step_id, "step", call)
+            step_call = self._call_for_storage(call, stored) if isinstance(stored, dict) else call
+            await self._model_call(conn, task_id, step_id, "step", step_call)
             await audit.append(
                 conn,
                 task_id=task_id,
@@ -452,6 +480,7 @@ class AgentRunner:
             if not valid:
                 values["consecutive_failures"] = Task.consecutive_failures + 1
             await tasks_repo.orch_update(conn, task_id, **values)
+            await redaction_sink.flush(conn, task_id=task_id, step_id=step_id)
 
         run.previous_invalid = not valid
         run.last_errors = [] if valid else errors
@@ -462,6 +491,16 @@ class AgentRunner:
             return None
         assert action is not None  # noqa: S101
         return Proposal(step_id=step_id, seq=seq, action=action, verdict=verdict)
+
+    @staticmethod
+    def _call_for_storage(call: GatewayCall, stored: dict[str, Any]) -> GatewayCall:
+        """The step's ``model_calls.response_redacted`` carries the same action copy the step row got:
+        a credential field's literal text is masked by NODE (TC-8.11), invisible to the shape pass."""
+        body = call.response_redacted
+        parsed = body.get("parsed") if isinstance(body, dict) else None
+        if isinstance(parsed, dict) and isinstance(parsed.get("action"), dict):
+            return replace(call, response_redacted={**body, "parsed": {**parsed, "action": stored}})
+        return call
 
     def _redact_raw(self, raw_action: Any, call: GatewayCall) -> dict[str, Any]:
         if not isinstance(raw_action, dict):
@@ -538,7 +577,9 @@ class AgentRunner:
         assert isinstance(action, Finish)  # noqa: S101
         completed = action.outcome == "completed"
         async with self._engine.begin() as conn:
-            if not await queue.fence_dispatch(conn, run.task_id, self._instance):
+            if not await queue.fence_dispatch(
+                conn, run.task_id, self._instance, ttl_seconds=self._lease_ttl
+            ):
                 return
             await steps_repo.set_state(conn, p.step_id, "succeeded", expect=("proposed",))
             if completed:
@@ -635,6 +676,7 @@ class AgentRunner:
             assert isinstance(action, Click)  # noqa: S101
             try:
                 desc = await self._worker.describe_submit(task_id, action.target)
+                redaction_sink.absorb_worker(desc.redactions)
             except WorkerContextLost:
                 raise
             except WorkerError as exc:
@@ -672,6 +714,7 @@ class AgentRunner:
                 action_type=action.type,
                 approval_id=approval_id,
                 approval_hash=digest,
+                lease_ttl_s=self._lease_ttl,
             )
         except Exception:
             log.exception("pre-execution audit failed for task %s", task_id)
@@ -689,6 +732,11 @@ class AgentRunner:
                 task_id,
                 ExecuteRequest(step_id=str(p.step_id), action=action, expected_form_hash=digest),  # type: ignore[arg-type]
             )
+            redaction_sink.absorb_worker(result.redactions)
+            if result.snapshot is not None:
+                # the sanitizer's in-snapshot masks (dict-shaped count) would otherwise never be audited:
+                # a page that echoes a secret arrives here, not on a bare /snapshot read (TC-16.3).
+                _sink_snapshot(result.snapshot)
         except WorkerTransportError as exc:
             if sensitive:  # unknown outcome: never retried
                 await self._unknown_outcome(run, p, "timeout" if exc.timeout else "transport error")
@@ -733,6 +781,7 @@ class AgentRunner:
             await tasks_repo.orch_update(
                 conn, run.task_id, consecutive_failures=Task.consecutive_failures + 1
             )
+            await redaction_sink.flush(conn, task_id=run.task_id, step_id=p.step_id)
         run.recent.append(
             {
                 "seq": p.seq,
@@ -742,6 +791,11 @@ class AgentRunner:
                 "error": clean[:120],
             }
         )
+
+    async def _persist_snapshot(self, task_id: uuid.UUID, snap: SanitizedSnapshot) -> None:
+        """Store one bare (non-step) snapshot; the (task_id, snapshot_seq) upsert dedups re-reads."""
+        async with self._engine.begin() as conn:
+            await snapshots_repo.store(conn, task_id, snap)
 
     async def _record_result(
         self,
@@ -761,11 +815,13 @@ class AgentRunner:
         stored = result.model_dump(mode="json", exclude={"snapshot"}, exclude_none=True)
         try:
             async with self._engine.begin() as conn:
+                snap_id = await snapshots_repo.store(conn, task_id, result.snapshot) if result.snapshot else None
                 await steps_repo.set_result(
                     conn,
                     p.step_id,
                     state="succeeded" if ok else "failed",
                     execution_result=stored,
+                    snapshot_id=snap_id,
                     snapshot_sha256=snap_sha,
                 )
                 effect = result.record_effect if ok else None
@@ -802,6 +858,7 @@ class AgentRunner:
                         "redactions": sum(r.count for r in result.redactions),
                     },
                 )
+                await redaction_sink.flush(conn, task_id=task_id, step_id=p.step_id)
         except Exception:
             log.exception("result transaction failed for task %s", task_id)
             await self._fail_running(
@@ -953,12 +1010,14 @@ class Scheduler:
         *,
         instance: str,
         poll_s: float = 1.0,
+        lease_ttl_s: int = queue.LEASE_TTL_SECONDS,
     ) -> None:
         self._engine = engine
         self._runner = runner
         self._profiles = profiles
         self._instance = instance
         self._poll = poll_s
+        self._lease_ttl = lease_ttl_s
         self._running: dict[uuid.UUID, asyncio.Task[None]] = {}
 
     @property
@@ -992,7 +1051,7 @@ class Scheduler:
             if head is None:
                 continue
             async with self._engine.begin() as conn:
-                if not await queue.claim_head(conn, head, self._instance):
+                if not await queue.claim_head(conn, head, self._instance, ttl_seconds=self._lease_ttl):
                     continue
                 await audit.append(
                     conn,

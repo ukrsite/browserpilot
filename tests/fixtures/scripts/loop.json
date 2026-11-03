@@ -1,0 +1,645 @@
+{
+  "name": "s7a-loop",
+  "extract_params": {
+    "requested_scope": "customer",
+    "customer": {
+      "name": "Beta Heating"
+    },
+    "job": null,
+    "invoice": null,
+    "unsupported_intent": null
+  },
+  "steps": [
+    {
+      "emit": {
+        "type": "fill",
+        "target": {
+          "role": "textbox",
+          "name": "Username"
+        },
+        "value_ref": "mock_app_username",
+        "rationale": "log in"
+      }
+    },
+    {
+      "emit": {
+        "type": "fill",
+        "target": {
+          "role": "textbox",
+          "name": "Password"
+        },
+        "value_ref": "mock_app_password"
+      }
+    },
+    {
+      "emit": {
+        "type": "click",
+        "target": {
+          "role": "button",
+          "name": "Log in"
+        }
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    },
+    {
+      "emit": {
+        "type": "wait_for",
+        "condition": {
+          "kind": "load_idle"
+        },
+        "timeout_ms": 100,
+        "rationale": "idle loop"
+      }
+    }
+  ],
+  "faults": []
+}

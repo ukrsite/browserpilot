@@ -21,6 +21,7 @@ INTERNAL_HOSTS = {
     "localhost", "127.0.0.1", "0.0.0.0", "mock-app",  # noqa: S104 - allowlist literal, nothing binds to it
     "mock-verify", "mock-db", "api", "orchestrator", "browser-worker",
     "verifier", "postgres", "tap", "tracer-edge", "frontend", "worker",
+    "wire-mock",  # S7a provider-wire sidecar (docker-compose.test.yml service, mock_net only)
 }
 RESERVED_SUFFIXES = (".example.test", ".example", ".test", ".invalid", ".localhost")
 URL_RE = re.compile(r"""\bhttps?://(?:[^/\s@'"]+@)?([A-Za-z0-9.\-]+|\[[0-9a-fA-F:]+\])""")

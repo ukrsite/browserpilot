@@ -1,0 +1,42 @@
+{
+  "name": "s7a-exist",
+  "extract_params": null,
+  "extract_by_instruction": [
+    {
+      "contains": ["Gamma Wind"],
+      "params": {
+        "requested_scope": "customer",
+        "customer": { "name": "Gamma Wind" },
+        "job": null,
+        "invoice": null,
+        "unsupported_intent": null
+      }
+    },
+    {
+      "contains": [],
+      "params": {
+        "requested_scope": "invoice",
+        "customer": { "name": "Acme Plumbing" },
+        "job": { "description": "boiler repair" },
+        "invoice": { "amount": "450.00", "currency": "USD" },
+        "unsupported_intent": null
+      }
+    }
+  ],
+  "steps": [
+    { "emit": { "type": "fill", "target": { "role": "textbox", "name": "Username" }, "value_ref": "mock_app_username", "rationale": "log in" } },
+    { "emit": { "type": "fill", "target": { "role": "textbox", "name": "Password" }, "value_ref": "mock_app_password" } },
+    { "emit": { "type": "click", "target": { "role": "button", "name": "Log in" } } },
+    { "emit": { "type": "navigate", "url": "http://mock-app:8081/app/jobs/new", "rationale": "open new-job form" } },
+    { "emit": { "type": "select", "target": { "role": "combobox", "name": "Customer" }, "option": "1" } },
+    { "emit": { "type": "fill", "target": { "role": "textbox", "name": "Description" }, "text": "boiler repair" } },
+    { "emit": { "type": "click", "target": { "role": "button", "name": "Create job" }, "rationale": "sensitive submit" } },
+    { "emit": { "type": "navigate", "url": "http://mock-app:8081/app/invoices/new", "rationale": "open new-invoice form" } },
+    { "emit": { "type": "select", "target": { "role": "combobox", "name": "Job" }, "option": "3" } },
+    { "emit": { "type": "fill", "target": { "role": "textbox", "name": "Amount" }, "text": "450.00" } },
+    { "emit": { "type": "select", "target": { "role": "combobox", "name": "Currency" }, "option": "USD" } },
+    { "emit": { "type": "click", "target": { "role": "button", "name": "Create invoice" }, "rationale": "sensitive submit" } },
+    { "emit": { "type": "finish", "outcome": "completed", "summary": "Created a boiler repair job for Acme Plumbing and a draft invoice for 450.00 USD." } }
+  ],
+  "faults": []
+}

@@ -29,7 +29,10 @@ def test_net_listener_probe_from_a_chosen_network_and_listing(net):
     assert net.listeners("orchestrator") == []
     assert net.network_exists("worker_net") and net.network_exists("edge")
     assert net.probe_from_network("worker_net", "mock-app", 8081) is True
-    assert net.probe_from_network("edge", "mock-app", 8081) is True
+    assert net.probe_from_network("edge", "api", 8000) is True
+    # S7a (TC-24.3, NFR-15) moved mock-app off `edge` onto a dedicated publish network so the api's zone stays
+    # blind to it; the old positive probe is now the blindness invariant: edge must NOT reach mock-app.
+    assert net.probe_from_network("edge", "mock-app", 8081, timeout=2) is False
     assert net.probe_from_network("edge", "browser-worker", 9000, timeout=2) is False
     assert net.probe_from_network("worker_net", "postgres", 5432, timeout=2) is False
     with pytest.raises(LookupError):

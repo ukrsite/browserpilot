@@ -38,8 +38,8 @@ profiles:
       path: /app/customers
       query_param: q
       row_selector: "table tbody tr"
-      name_selector: "td:nth-child(2)"
-      email_selector: "td:nth-child(3)"
+      name_selector: "td:nth-child(1)"
+      email_selector: "td:nth-child(2)"
       id_href_regex: '/app/customers/(?P<id>[0-9]+)'
       max_pages: 5
       page_size: 50

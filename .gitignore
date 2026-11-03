@@ -29,3 +29,6 @@ reports/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+
+# SP:custom writes per-test scripts here (tests/fixtures/plugins/scripts.py); never committed.
+tests/fixtures/scripts/custom/

@@ -111,6 +111,7 @@ def test_canonical_equal_bodies_replay_the_original(SQLX: Any, client: httpx.Asy
     )
 
 
+@pytest.mark.tc("TC-S.24")
 def test_idempotency_key_is_scoped_per_operator(SQLX: Any, client: httpx.AsyncClient):  # noqa: N803
     """(Untagged support for S7a / TC-S.24: uniqueness is ``(created_by, idempotency_key)``, not global.)"""
     key = f"cross-{uuid.uuid4()}"

@@ -34,6 +34,8 @@ from browserpilot.contracts.provider import (
 )
 from browserpilot.orchestrator.llm.context_builder import SanitizedContext
 from browserpilot.orchestrator.llm.redactor import Redactor
+from browserpilot.providers.registry import ProviderConfigError as ProviderConfigError
+from browserpilot.providers.registry import UnknownProviderError as UnknownProviderError
 from browserpilot.providers.registry import create_provider
 
 MAX_ATTEMPTS = 3  # transient attempts per call, G-19

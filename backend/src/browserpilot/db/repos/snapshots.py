@@ -10,14 +10,51 @@ Never touches tasks, verification reports or the audit trail.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from browserpilot.contracts.snapshot import SanitizedSnapshot
 from browserpilot.db import audit
 from browserpilot.db.models import ModelCall, Snapshot
+
+
+async def store(conn: AsyncConnection, task_id: uuid.UUID, snap: SanitizedSnapshot) -> uuid.UUID:
+    """Persist one sanitized snapshot (DB schema 3.4) and return its id (FR-41 reference target).
+
+    The agent loop calls this inside the step-recording transaction for execution results, and in its
+    own transaction for the bare ``/snapshot`` reads. ``bp_orch`` holds INSERT but no UPDATE on the
+    table, so a re-delivery of the same ``(task_id, snapshot_seq)`` is a DO NOTHING plus a re-select,
+    never a content rewrite. The stored ``content`` is the exact masked document the worker sent;
+    ``content_sha256`` is the hash of its canonical dump (what ``task_steps.snapshot_sha256`` and the
+    retention purge identify rows by after the content is gone).
+    """
+    stmt = (
+        pg_insert(Snapshot)
+        .values(
+            task_id=task_id,
+            snapshot_seq=snap.snapshot_seq,
+            page_path=snap.page.path,
+            content=snap.model_dump(mode="json"),
+            content_sha256=hashlib.sha256(snap.model_dump_json().encode()).hexdigest(),
+            element_count=len(snap.nodes),
+            truncated=snap.truncated,
+            redaction_count=snap.redactions.count,
+        )
+        .on_conflict_do_nothing(index_elements=["task_id", "snapshot_seq"])
+        .returning(Snapshot.id)
+    )
+    sid = (await conn.execute(stmt)).scalar()
+    if sid is None:
+        r = await conn.execute(
+            sa.select(Snapshot.id).where(Snapshot.task_id == task_id, Snapshot.snapshot_seq == snap.snapshot_seq)
+        )
+        sid = r.scalar_one()
+    return uuid.UUID(str(sid))
 
 
 async def get(conn: AsyncConnection, snapshot_id: uuid.UUID) -> dict[str, Any] | None:

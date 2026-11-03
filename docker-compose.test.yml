@@ -1,26 +1,66 @@
 # Test stack override (plan S1): scripted provider, MOCK_APP_MODE=test, no egress for the orchestrator,
 # tracer-edge sidecar, Docker-assigned host ports (no fixed 3000/8081). Used with tests/fixtures/compose-test.env.
+networks:
+  # S7a (TC-24.3, NFR-15): mock-app and tap publish host ports, so they need a non-internal network -- but NOT
+  # `edge`, which the api joins (for the tracer edge). Publishing through this dedicated bridge keeps the base
+  # topology's reachability claims assertable: the api container has no path to the worker (via tap), the mock
+  # app, or any credential-bearing surface, exactly as design-X-8/API-contracts 383 require. Host port mappings
+  # are unaffected (publishing needs only a non-internal attachment, not a specific one).
+  publish: {}
+
 services:
   orchestrator:
     networks: !override [control, worker_net]   # egress removed: proves no external network access (NFR-14)
     volumes:
       - audit_spool:/var/lib/browserpilot/audit_spool
       - ./config/profiles.yaml:/config/profiles.yaml:ro
-      - ./tests/fixtures/scripts/tracer_customer.json:/scripts/tracer_customer.json:ro
+      - ./tests/fixtures/scripts:/scripts:ro
     depends_on:
       tap: { condition: service_healthy }
+      wire-mock: { condition: service_healthy }
     environment:
-      BP_ORCH_PROVIDER: scripted
-      BP_ORCH_SCRIPT_PATH: /scripts/tracer_customer.json
-      BP_ORCH_WORKER_URL: http://tap:9100   # every orchestrator-to-worker RPC goes through the TAP (QA 2.4 TAP, G-1)
+      # S7a (SP:*): the scripted defaults keep every pre-S7a test byte-identical; the SP fixture plugin
+      # switches provider/script/base-urls by force-recreating this service with shell-env overrides
+      # (shell env wins over --env-file for compose interpolation).
+      BP_ORCH_PROVIDER: ${BP_ORCH_PROVIDER:-scripted}
+      BP_ORCH_SCRIPT_PATH: ${BP_ORCH_SCRIPT_PATH:-/scripts/tracer_customer.json}
+      BP_ORCH_WORKER_URL: ${BP_ORCH_WORKER_URL:-http://tap:9100}   # every orchestrator-to-worker RPC goes through the TAP (QA 2.4 TAP, G-1)
+      BP_ORCH_MODEL: ${BP_ORCH_MODEL:-}
+      BP_ORCH_ANTHROPIC_BASE_URL: ${BP_ORCH_ANTHROPIC_BASE_URL:-}   # no real host in test config (SI-11); WIRE sets http://wire-mock:9911 explicitly
+      BP_ORCH_OPENAI_BASE_URL: ${BP_ORCH_OPENAI_BASE_URL:-}
+      BP_ORCH_OPENAI_STRUCTURED_MODE: ${BP_ORCH_OPENAI_STRUCTURED_MODE:-tools}
+
+  # WIRE (S7a, TC-11.2-11.4 / TC-A.09): real Anthropic/OpenAI adapters pointed here instead of a mock at
+  # import time -- the traffic is genuine SDK-over-HTTP. Serves the scripted engine (tests/fixtures/wire_server)
+  # on both provider wire shapes, records every request (auth headers masked) and answers the control API.
+  wire-mock:
+    build: { context: ., dockerfile: tests/fixtures/wire_server/Dockerfile }
+    networks: [control, edge]
+    ports:
+      - "127.0.0.1::8090"
+    volumes:
+      - ./tests/fixtures/scripts:/scripts:ro
+      - ./tests/fixtures/wire_server:/wire:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      WIRE_SCRIPT: ${WIRE_SCRIPT:-new.json}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8090/health', timeout=3)"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
   # TAP (S4): reverse proxy between orchestrator and worker that records every RPC and injects delay/drop/reset per
   # route. It sees the RPC bearer token in transit (test stack only; absent from the prod compose) but records the
   # Authorization header as <redacted>. Its control port is published to 127.0.0.1 with a Docker-assigned host port
-  # (an internal-only network cannot publish, so it also joins `edge`, as mock-app does).
+  # (an internal-only network cannot publish, so it joins `publish`; S7a moved it off `edge`, because TAP answers
+  # on the worker's RPC contract and the api must not be able to reach either).
   tap:
     build: { context: ./tests/fixtures/tap }
-    networks: [worker_net, edge]
+    networks: [worker_net, publish]
     ports:
       - "127.0.0.1::9100"
     depends_on:
@@ -39,6 +79,8 @@ services:
       retries: 30
 
   mock-app:
+    # off `edge` (shared with api) for NFR-15 blindness (TC-24.3); `publish` carries the host-published port only
+    networks: !override [worker_net, mock_net, publish]
     ports: !override
       - "127.0.0.1::8081"
     environment:
