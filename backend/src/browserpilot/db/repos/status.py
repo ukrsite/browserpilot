@@ -37,27 +37,35 @@ async def upsert_orchestrator_status(
     provider: str | None = None,
     model: str | None = None,
     structured_mode: str | None = None,
-    key_configured: bool = False,
+    key_configured: bool | None = None,
     problems: list[str] | None = None,
     worker_ok: bool | None = None,
     mock_app_ok: bool | None = None,
+    overwrite: bool = False,
 ) -> None:
-    """Singleton row (id = 1); fields the caller omits keep their previous value (upsert for the beat only)."""
+    """Singleton row (id = 1). Omitted fields keep their previous value (beat-only upsert); with
+    ``overwrite`` the whole snapshot is written, so a False ``key_configured`` or a now-empty
+    ``problems`` list actually lands (plan S7a: every 10 s beat is a full snapshot)."""
     values: dict[str, Any] = {"id": 1, "instance": instance, "beat_at": sa.func.now()}
-    if provider is not None:
-        values["provider"] = provider
-    if model is not None:
-        values["model"] = model
-    if structured_mode is not None:
-        values["structured_mode"] = structured_mode
-    if key_configured:
-        values["key_configured"] = True
-    if problems is not None:
-        values["problems"] = problems
-    if worker_ok is not None:
-        values["worker_ok"] = worker_ok
-    if mock_app_ok is not None:
-        values["mock_app_ok"] = mock_app_ok
+    full = {"provider": provider, "model": model, "structured_mode": structured_mode}
+    if overwrite:
+        values.update(full)
+        values["key_configured"] = bool(key_configured)
+        values["problems"] = list(problems or [])
+        values["worker_ok"] = bool(worker_ok)
+        values["mock_app_ok"] = bool(mock_app_ok)
+    else:
+        for field, value in full.items():
+            if value is not None:
+                values[field] = value
+        if key_configured is not None:
+            values["key_configured"] = bool(key_configured)
+        if problems is not None:
+            values["problems"] = problems
+        if worker_ok is not None:
+            values["worker_ok"] = worker_ok
+        if mock_app_ok is not None:
+            values["mock_app_ok"] = mock_app_ok
     set_ = dict(values)
     set_.pop("id")
     stmt = (

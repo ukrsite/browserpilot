@@ -39,6 +39,7 @@ from browserpilot.contracts.worker_rpc import (
     ExecutionResult,
     FindRecordsRequest,
     FindRecordsResponse,
+    FoundRecord,
     RecordEffect,
     SubmitField,
     SubmitsInfo,
@@ -252,12 +253,13 @@ class FakeWorker:
         @app.post("/v1/contexts")
         async def create(
             request: Request, authorization: str | None = Header(default=None)
-        ) -> dict[str, str]:
+        ) -> Any:
             auth(authorization)
             req = CreateContextRequest.model_validate_json(await request.body())
             self.contexts.append(req.task_id)
             self.page, self.creds, self.form_name = "login", set(), ""
-            return CreateContextResponse(context_id=f"ctx-{req.task_id}").model_dump()
+            # full RPC shape, redactions included (the response annotation must not coerce them away)
+            return json.loads(CreateContextResponse(context_id=f"ctx-{req.task_id}").model_dump_json())
 
         @app.delete("/v1/contexts/{task_id}")
         async def delete(
@@ -285,10 +287,13 @@ class FakeWorker:
         ) -> Any:
             auth(authorization)
             req = FindRecordsRequest.model_validate_json(await request.body())
-            rows = [
-                c for c in self.customers if c["name"].casefold() == req.name_normalized.casefold()
+            # FoundRecord-shaped matches only (closed contract: extra keys would fail orchestrator validation)
+            matches = [
+                FoundRecord(id=c["id"], name=c["name"], email=c["email"] or None)
+                for c in self.customers
+                if c["name"].casefold() == req.name_normalized.casefold()
             ]
-            return FindRecordsResponse(count=len(rows), matches=[]).model_dump() | {"matches": rows}
+            return json.loads(FindRecordsResponse(count=len(matches), matches=matches).model_dump_json())
 
         @app.post("/v1/contexts/{task_id}/describe_submit")
         async def describe(
@@ -481,8 +486,10 @@ class Harness:
         return rows[0] if rows else None
 
     async def decide(self, approval: asyncpg.Record, decision: str) -> str:
+        # B1 anti-forgery: leaving 'pending' requires the definer context, i.e. a NON-owner caller.
+        # bp_api is the only role with EXECUTE (mirrors the real operator API path).
         rows = await q(
-            self.port, "bp_owner",
+            self.port, "bp_api",
             "SELECT approval_decide($1,$2,$3,$4,$5,NULL)",
             hashlib.sha256(self.token).digest(), hashlib.sha256(self.csrf).digest(),
             approval["id"], decision, approval["action_payload_hash"],
@@ -583,6 +590,7 @@ async def test_customer_scope_approve_reaches_succeeded_via_verifier(pg_port: in
         "exists_unique": "pass",
         "id_matches_created": "pass",
         "created_in_window": "pass",
+        "no_out_of_scope_records": "pass",
     }
 
     # exactly one create click, with an expected form hash; every other action carried none

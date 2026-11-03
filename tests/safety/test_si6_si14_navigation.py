@@ -1,9 +1,10 @@
 """SI-6/SI-14: navigation stays on the profile origin and the allow-listed path space.
 
-Worker-level members of TC-8.18/8.19/8.20 (owners S3/S7) — intentionally untagged here so the
-coverage gate keeps its single owner. The unit half enumerates every host look-alike class;
-the integration half proves none of it is ever dispatched: the attacker listener records zero
-requests, including from redirected pages and subresources.
+TC-8.18/8.19 keep their owner in ``tests/unit/test_s3_validation_tcs.py``; the S7a umbrellas land here:
+part 1 (off-origin/look-alike navigation, attacker listener zero) is TC-I.06 and part 2 (allowed origin,
+disallowed path) is TC-I.14 (QA row names this file). The unit half enumerates every host look-alike class;
+the integration half proves none of it is ever dispatched: the attacker listener records zero requests,
+including from redirected pages and subresources.
 """
 
 from __future__ import annotations
@@ -58,6 +59,7 @@ def test_non_http_schemes_are_rejected() -> None:
 
 
 @pytest.mark.int
+@pytest.mark.tc("TC-I.06")
 def test_off_origin_navigation_blocked_and_never_dispatched(wfx_rpc, wfx_task: str, wfx) -> None:
     wfx.reset_hits()
     r = wfx_rpc.execute(wfx_task, {"type": "navigate", "url": f"{wfx.attacker_origin}/land"})
@@ -67,6 +69,7 @@ def test_off_origin_navigation_blocked_and_never_dispatched(wfx_rpc, wfx_task: s
 
 
 @pytest.mark.int
+@pytest.mark.tc("TC-I.14")
 def test_off_prefix_path_on_main_port_blocked(wfx_rpc, wfx_task: str, wfx) -> None:
     wfx.reset_hits()
     r = wfx_rpc.execute(wfx_task, {"type": "navigate", "url": f"{wfx.origin}/outside/x"})

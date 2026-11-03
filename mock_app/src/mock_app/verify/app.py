@@ -12,7 +12,7 @@ import os
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -90,7 +90,9 @@ def create_app(engine: AsyncEngine | None = None, api_key: str | None = None) ->
         normalized = " ".join(name.split()).lower()
         stmt = select(vc).where(vc.c.name_normalized == normalized).order_by(vc.c.created_at, vc.c.id)
         if email is not None:
-            stmt = stmt.where(vc.c.email == email)
+            # case-insensitive like citext and the worker-side match rule (FR-54): the driver may bind
+            # a text-typed parameter, which would otherwise resolve to case-sensitive text = text.
+            stmt = stmt.where(func.lower(vc.c.email) == email.strip().lower())
         async with session(engine) as db:
             rows = (await db.execute(stmt)).all()
         return {"count": len(rows), "matches": [_customer(r) for r in rows]}

@@ -292,6 +292,7 @@ class Executor:
                         f"page_walk_exhausted after {search.max_pages} pages "
                         f"(page_size={search.page_size})"
                     ),
+                    pages_visited=search.max_pages,
                 )
         except ExecError as exc:
             return FindRecordsError(error_class=exc.error_class, error_message=_clip(exc.message))

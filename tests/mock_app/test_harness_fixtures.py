@@ -147,8 +147,12 @@ def test_clock_shifts_are_backwards_only_and_keep_checks_valid(clock, operator_c
         clock.shift_heartbeat("verifier", -5)
 
 
-def test_clock_shifts_heartbeats_and_guarded_task_columns(clock, sqlx, stack):
+def test_clock_shifts_heartbeats_and_guarded_task_columns(clock, sqlx, stack, kill):
     owner = sqlx("owner")
+    # S6/TC-26.2 made the heartbeat ride the verifier's claim transaction, so a live verifier rewrites this row on
+    # every poll (~1s) -- a beat can land between the shift and the read. Stop the service for the measurement;
+    # the kill fixture starts it again at teardown.
+    kill.stop("verifier")
     owner("INSERT INTO service_heartbeats (service, instance) VALUES ('verifier', 'selftest') ON CONFLICT (service) DO UPDATE SET beat_at = now()")
     assert clock.shift_heartbeat("verifier", 45) == 1
     age = owner("SELECT extract(epoch FROM now() - beat_at)::float AS a FROM service_heartbeats WHERE service = 'verifier'")[0]["a"]

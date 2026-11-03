@@ -8,7 +8,8 @@
     {"name": "mock_test_token", "value": "test-token-CANARY-0011", "env": "MOCK_TEST_TOKEN"},
     {"name": "provider_key", "value": "sk-ant-api03-CANARY-provider-key-0018", "env": "BP_ORCH_ANTHROPIC_API_KEY"},
     {"name": "planted_cookie", "value": "planted-cookie-CANARY-0019", "env": null},
-    {"name": "storage_state_marker", "value": "storage-state-CANARY-0020", "env": null}
+    {"name": "storage_state_marker", "value": "storage-state-CANARY-0020", "env": null},
+    {"name": "provider_key_openai", "value": "openai-key-CANARY-provider-key-0024", "env": "BP_ORCH_OPENAI_API_KEY"}
   ],
   "secret_shaped": [
     {"name": "api_key_sk", "value": "sk-CANARYabcdefghijklmnopqrstuvwxyz0123456789"},

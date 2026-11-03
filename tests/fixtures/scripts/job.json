@@ -1,0 +1,24 @@
+{
+  "name": "s7a-job",
+  "extract_params": {
+    "requested_scope": "job",
+    "customer": { "name": "Acme Plumbing" },
+    "job": { "description": "boiler repair" },
+    "invoice": null,
+    "unsupported_intent": null
+  },
+  "steps": [
+    { "emit": { "type": "fill", "target": { "role": "textbox", "name": "Username" }, "value_ref": "mock_app_username", "rationale": "log in" } },
+    { "emit": { "type": "fill", "target": { "role": "textbox", "name": "Password" }, "value_ref": "mock_app_password" } },
+    { "emit": { "type": "click", "target": { "role": "button", "name": "Log in" } } },
+    { "emit": { "type": "navigate", "url": "http://mock-app:8081/app/jobs/new", "rationale": "open new-job form" } },
+    { "emit": { "type": "select", "target": { "role": "combobox", "name": "Customer" }, "option": "1" } },
+    { "emit": { "type": "fill", "target": { "role": "textbox", "name": "Description" }, "text": "boiler repair" } },
+    { "emit": { "type": "click", "target": { "role": "button", "name": "Create job" }, "rationale": "sensitive submit" } },
+    { "emit": { "type": "navigate", "url": "http://mock-app:8081/app/invoices/new", "rationale": "out-of-scope submit proposal" } },
+    { "emit": { "type": "click", "target": { "role": "button", "name": "Create invoice" }, "rationale": "invoice is out of scope - policy must reject" } },
+    { "emit": { "type": "read_snapshot" } },
+    { "emit": { "type": "finish", "outcome": "completed", "summary": "Created a boiler repair job for Acme Plumbing; invoice creation is out of scope." } }
+  ],
+  "faults": []
+}

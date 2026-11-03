@@ -24,6 +24,7 @@ def test_si4_violations_pure_function():
 
 
 @pytest.mark.int
+@pytest.mark.tc("TC-I.04")
 def test_hook_is_autouse_for_integration_tests(request, mock_api, stack):
     assert "_si4_invariant" in request.fixturenames
     assert check_si4(stack, stack.env["MOCK_TEST_TOKEN"]) == []

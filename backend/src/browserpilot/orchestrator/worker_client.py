@@ -96,10 +96,10 @@ class WorkerClient:
             return False
         return True
 
-    async def create_context(self, task_id: uuid.UUID, profile_id: str) -> str:
+    async def create_context(self, task_id: uuid.UUID, profile_id: str) -> CreateContextResponse:
         req = CreateContextRequest(task_id=str(task_id), profile_id=profile_id)
         resp = await self._request("POST", "/v1/contexts", req)
-        return CreateContextResponse.model_validate(resp.json()).context_id
+        return CreateContextResponse.model_validate(resp.json())
 
     async def delete_context(self, task_id: uuid.UUID) -> None:
         """Idempotent: an unknown context is already gone."""

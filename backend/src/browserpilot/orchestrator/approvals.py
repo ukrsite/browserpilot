@@ -32,6 +32,7 @@ from browserpilot.domain.approval_payload import (
     display_dict,
     payload_hash,
 )
+from browserpilot.orchestrator import redaction_sink
 from browserpilot.orchestrator.worker_client import WorkerClient
 
 TERMINAL = frozenset({"SUCCEEDED", "FAILED", "CANCELLED"})
@@ -173,6 +174,7 @@ async def _request_approval_tx(
                 "trigger": "approval_requested",
             },
         )
+        await redaction_sink.flush(conn, task_id=task_id, step_id=step_id)
     return approval_id, digest
 
 
@@ -220,6 +222,7 @@ async def dispatch_fenced(
     action_type: str,
     approval_id: uuid.UUID | None = None,
     approval_hash: str | None = None,
+    lease_ttl_s: int = queue.LEASE_TTL_SECONDS,
 ) -> datetime | None:
     """The fenced dispatch transaction (B6). Returns the step's dispatch time (DB clock), or ``None`` when the
     fence did not match or the approval could not be consumed: nothing may execute. The fencing UPDATE is the
@@ -234,6 +237,7 @@ async def dispatch_fenced(
             action_type=action_type,
             approval_id=approval_id,
             approval_hash=approval_hash,
+            lease_ttl_s=lease_ttl_s,
         )
     except _Abort:
         return None
@@ -249,9 +253,10 @@ async def _dispatch_tx(
     action_type: str,
     approval_id: uuid.UUID | None,
     approval_hash: str | None,
+    lease_ttl_s: int = queue.LEASE_TTL_SECONDS,
 ) -> datetime:
     async with engine.begin() as conn:
-        if not await queue.fence_dispatch(conn, task_id, instance):
+        if not await queue.fence_dispatch(conn, task_id, instance, ttl_seconds=lease_ttl_s):
             raise _Abort
         if approval_id is not None and approval_hash is not None:
             if not await approvals_repo.consume(conn, approval_id, approval_hash):
@@ -272,6 +277,7 @@ async def _dispatch_tx(
                 "approval_id": str(approval_id) if approval_id else None,
             },
         )
+        await redaction_sink.flush(conn, task_id=task_id, step_id=step_id)
         step = await steps_repo.get(conn, step_id)
     assert step is not None  # noqa: S101
     started: datetime = step["started_at"]

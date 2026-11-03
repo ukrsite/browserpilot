@@ -110,7 +110,37 @@ async def run_checks(
 
     # -- customer: one search read feeds all three checks (FR-53: the read happens at most once) --
     cust_rec = by_kind["customer"]
-    if cust_rec is not None:
+    cust_found_id: str | None = None
+    if cust_rec is None and tp.customer is not None:
+        # An existing (found, never created) customer has no task_records row: no freshness check, but one
+        # ``exists_unique`` check from this single search still reports against params (TC-7.2; ``verifier_complete``
+        # requires a customer check for any pass report) and its id feeds the job's references_customer check.
+        search = await client.customers(tp.customer.name_normalized, tp.customer.email)
+        if search.ok:
+            matches = [m for m in (search.data or {}).get("matches", []) if isinstance(m, dict)]
+            cust_found_id = str(matches[0].get("id")) if len(matches) == 1 else None
+            checks.append(
+                _chk(
+                    "customer",
+                    "exists_unique",
+                    "pass" if len(matches) == 1 else "fail",
+                    expected=1,
+                    actual=len(matches),
+                    read=search,
+                )
+            )
+        else:
+            checks.append(
+                _chk(
+                    "customer",
+                    "exists_unique",
+                    _fail_status(search),
+                    expected=1,
+                    actual=search.error,
+                    read=search,
+                )
+            )
+    elif cust_rec is not None:
         search = await client.customers(tp.customer.name_normalized, tp.customer.email)
         cust_id = str(cust_rec["record_id"])
         if not search.ok:
@@ -199,7 +229,9 @@ async def run_checks(
                     read=job_read,
                 )
             )
-            cust_expected = str(cust_rec["record_id"]) if cust_rec is not None else None
+            # No customer row in task_records means the customer was found, not created: the expected id is
+            # the single search match above (the verifier never reads plan_state -- it has no grant for it).
+            cust_expected = str(cust_rec["record_id"]) if cust_rec is not None else cust_found_id
             checks.append(
                 _chk(
                     "job",

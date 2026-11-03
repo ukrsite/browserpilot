@@ -164,6 +164,7 @@ class FindRecordsError(BaseModel):
     model_config = STRICT
     error_class: ErrorClass
     error_message: Annotated[str, StringConstraints(max_length=300)]
+    pages_visited: Annotated[int | None, Field(ge=0, le=1000)] = None
     redactions: list[Redaction] = Field(default_factory=list)
 
 

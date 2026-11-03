@@ -20,6 +20,7 @@ from browserpilot.contracts.worker_rpc import FindRecordsError, FindRecordsReque
 from browserpilot.db import audit
 from browserpilot.db.repos import tasks as tasks_repo
 from browserpilot.domain.params_rules import customer_decision, match_customers
+from browserpilot.orchestrator import redaction_sink
 from browserpilot.orchestrator.worker_client import WorkerClient
 
 
@@ -42,6 +43,7 @@ async def run_find_customer(
         email=params.customer.email,
     )
     result = await worker.find_records(task_id, req)
+    redaction_sink.absorb_worker(result.redactions)
     if isinstance(result, FindRecordsError):
         return FindOutcome(None, error=result.error_class)
 
@@ -67,11 +69,13 @@ async def run_find_customer(
             },
         )
         if ambiguous:
+            # TC-3.4: the operator-visible detail must list the matching ids.
+            ids = ", ".join(str(m["id"]) for m in sorted(matches, key=lambda m: int(m["id"])))
             await tasks_repo.orch_fail(
                 conn,
                 task_id,
                 FailureReason.AMBIGUOUS_CUSTOMER.value,
-                "More than one existing customer matches the requested name.",
+                f"More than one existing customer matches the requested name (ids: {ids}).",
                 from_status="RUNNING",
             )
             await audit.append(
@@ -86,4 +90,5 @@ async def run_find_customer(
                     "trigger": "find_customer",
                 },
             )
+        await redaction_sink.flush(conn, task_id=task_id)
     return FindOutcome(count, customer_id, ambiguous)

@@ -32,9 +32,12 @@ class OrchestratorSettings(BaseModel):
     openai_structured_mode: str = "tools"
     profiles_file: str = "/config/profiles.yaml"
     profile_host_allowlist: str = "mock-app,localhost"
+    mock_app_url: str = "http://mock-app:8081"
     instance_label: str | None = None
     instance_id: str = Field(default_factory=lambda: f"orch-{uuid.uuid4()}")
-    # cadences (seconds); the defaults are the architecture values, tests shorten the polls
+    # cadences (seconds); the defaults are the architecture values, tests shorten the polls.
+    # QA 2.5 names: BP_ORCH_POLL_MS / BP_ORCH_SWEEP_SECONDS override BP_ORCH_POLL_SECONDS /
+    # BP_ORCH_SWEEPER_SECONDS when both are present.
     poll_seconds: float = 1.0
     heartbeat_seconds: float = 10.0
     status_seconds: float = 10.0
@@ -43,6 +46,7 @@ class OrchestratorSettings(BaseModel):
     keepalive_seconds: float = 60.0
     worker_timeout_seconds: float = 60.0
     gateway_backoff_base_seconds: float = 1.0
+    lease_ttl_seconds: int = 30
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> OrchestratorSettings:
@@ -68,6 +72,7 @@ class OrchestratorSettings(BaseModel):
             "ANTHROPIC_BASE_URL": "anthropic_base_url",
             "OPENAI_BASE_URL": "openai_base_url",
             "OPENAI_STRUCTURED_MODE": "openai_structured_mode",
+            "MOCK_APP_URL": "mock_app_url",
         }
         for env_name, field in simple.items():
             if (v := get(env_name)) is not None:
@@ -93,6 +98,13 @@ class OrchestratorSettings(BaseModel):
         for env_name, field in floats.items():
             if (v := get(env_name)) is not None:
                 values[field] = float(v)
+        if (v := get("LEASE_TTL_SECONDS")) is not None:
+            values["lease_ttl_seconds"] = int(v)
+        # QA 2.5 names take precedence over the earlier *_SECONDS spellings.
+        if (v := get("POLL_MS")) is not None:
+            values["poll_seconds"] = float(v) / 1000.0
+        if (v := get("SWEEP_SECONDS")) is not None:
+            values["sweeper_seconds"] = float(v)
         return cls(**values)  # type: ignore[arg-type]
 
     @property

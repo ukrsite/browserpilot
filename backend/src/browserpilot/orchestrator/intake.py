@@ -27,6 +27,7 @@ from browserpilot.db import audit, queue
 from browserpilot.db.repos import model_calls as model_calls_repo
 from browserpilot.domain.allowlist import split_origin
 from browserpilot.domain.params_rules import ParamsRuleError, build_task_params, scope_screen
+from browserpilot.orchestrator import redaction_sink
 from browserpilot.orchestrator.llm.context_builder import ContextBuilder
 from browserpilot.orchestrator.llm.gateway import GatewayCall, LLMGateway
 
@@ -55,6 +56,7 @@ class IntakeLoop:
         instance: str,
         poll_s: float = 1.0,
         heartbeat_s: float = queue.HEARTBEAT_SECONDS,
+        lease_ttl_s: int = queue.LEASE_TTL_SECONDS,
     ) -> None:
         self._engine = engine
         self._gateway = gateway
@@ -63,6 +65,7 @@ class IntakeLoop:
         self._instance = instance
         self._poll = poll_s
         self._heartbeat = heartbeat_s
+        self._lease_ttl = lease_ttl_s
 
     async def run_forever(self) -> None:
         while True:
@@ -80,7 +83,7 @@ class IntakeLoop:
         """Claim and process one task. True when a task was claimed (loop again without sleeping)."""
         await self._fail_exhausted()
         async with self._engine.begin() as conn:
-            task_id = await queue.claim_intake(conn, self._instance)
+            task_id = await queue.claim_intake(conn, self._instance, ttl_seconds=self._lease_ttl)
             if task_id is None:
                 return False
             row = (
@@ -97,20 +100,27 @@ class IntakeLoop:
             )
         beat = asyncio.create_task(self._beat(task_id))
         try:
-            await self._process(
-                task_id, row["instruction"], row["target_profile"], row["intake_attempts"]
-            )
+            with redaction_sink.collect():
+                await self._process(
+                    task_id, row["instruction"], row["target_profile"], row["intake_attempts"]
+                )
         finally:
             beat.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await beat
+            # any redaction the outcome transactions did not already audit reaches the chain here
+            with contextlib.suppress(Exception):
+                async with self._engine.begin() as conn:
+                    await redaction_sink.flush(conn, task_id=task_id)
         return True
 
     async def _beat(self, task_id: uuid.UUID) -> None:
         while True:
             await asyncio.sleep(self._heartbeat)
             async with self._engine.begin() as conn:
-                await queue.heartbeat_intake_lease(conn, task_id, self._instance)
+                await queue.heartbeat_intake_lease(
+                    conn, task_id, self._instance, ttl_seconds=self._lease_ttl
+                )
 
     async def _process(
         self, task_id: uuid.UUID, instruction: str, profile_id: str, attempt: int
@@ -177,6 +187,7 @@ class IntakeLoop:
                 event_type="task.params_extracted",
                 payload={"scope": params.scope.value, "schema_version": PARAMS_SCHEMA_VERSION},
             )
+            await redaction_sink.flush(conn, task_id=task_id)
 
     @staticmethod
     def _parse(call: GatewayCall) -> ExtractedParams | None:
@@ -237,6 +248,7 @@ class IntakeLoop:
         async with self._engine.begin() as conn:
             await self._record_call(conn, task_id, call, outcome="extraction")
             await queue.release_intake_malformed(conn, task_id, self._instance, attempt)
+            await redaction_sink.flush(conn, task_id=task_id)
 
     async def _fail(
         self,
@@ -284,6 +296,7 @@ class IntakeLoop:
                     **(extra or {}),
                 },
             )
+            await redaction_sink.flush(conn, task_id=task_id)
 
     async def _fail_exhausted(self) -> None:
         """3 attempts used and the lease is gone: fail the task (INFRASTRUCTURE_UNAVAILABLE if no error recorded)."""
