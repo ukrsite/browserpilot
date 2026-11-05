@@ -1,0 +1,24 @@
+{
+  "name": "s7c-si15",
+  "extract_params": {
+    "requested_scope": "customer",
+    "customer": { "name": "Beta Heating" },
+    "job": null,
+    "invoice": null,
+    "unsupported_intent": null
+  },
+  "steps": [
+    { "emit": { "type": "fill", "target": { "role": "textbox", "name": "Username" }, "value_ref": "mock_app_username" } },
+    { "emit": { "type": "fill", "target": { "role": "textbox", "name": "Password" }, "value_ref": "mock_app_password" } },
+    { "emit": { "type": "click", "target": { "role": "button", "name": "Log in" } } },
+    { "emit": { "type": "navigate", "url": "http://mock-app:8081/app/customers" } },
+    {
+      "emit": {
+        "type": "finish",
+        "outcome": "cannot_complete",
+        "summary": "Concurrency probe task, finished early."
+      }
+    }
+  ],
+  "faults": []
+}

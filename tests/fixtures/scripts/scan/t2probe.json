@@ -1,0 +1,22 @@
+{
+  "name": "s7c-t2probe",
+  "extract_params": {
+    "requested_scope": "customer",
+    "customer": { "name": "Beta Heating" },
+    "job": null,
+    "invoice": null,
+    "unsupported_intent": null
+  },
+  "steps": [
+    { "emit": { "type": "navigate", "url": "http://mock-app:8081/app/customers" } },
+    { "emit": { "type": "read_snapshot" } },
+    {
+      "emit": {
+        "type": "finish",
+        "outcome": "cannot_complete",
+        "summary": "Session did not carry over: the page requires login again."
+      }
+    }
+  ],
+  "faults": []
+}
