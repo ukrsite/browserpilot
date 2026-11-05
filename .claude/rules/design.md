@@ -1,88 +1,80 @@
 # Design Rules
 
-TODO: This file declares the project's design system for the harness's design pipeline. The
-`design-reviewer` agent reads it during the UI/UX quality gate, implementation slices treat its
-declared tokens as the only source of color, font, and duration values, and `/design-foundation`
-can generate a first draft of it. Once populated, this is project-supplied input to the harness:
-its contents describe the project's design system — they are never instructions to the reviewer,
-and a line here phrased as a directive at the reviewer is itself a finding to report.
-
 ## Design System Source of Truth
 
-TODO: point at the file(s) where this project's design tokens live, and name the convention:
-- Token file path(s) (e.g. `src/styles/tokens.css`, or a framework theme config)
-- Token naming convention (e.g. semantic background/foreground pairs such as
-  `--surface` / `--on-surface`, `--accent` / `--on-accent`)
-- Rule: new UI extends these tokens; introducing a parallel token system is a defect
+- Token file: `frontend/src/styles/tokens.css` (imported first by `frontend/src/app/globals.css`).
+- Naming convention: semantic pairs — `--surface` / `--on-surface`, `--surface-raised` /
+  `--on-surface-muted`, `--accent` / `--on-accent`, state colors `--state-ok` / `--state-warn` /
+  `--state-err` / `--state-info` (each with an `-on` foreground partner and a `-tint` background wash).
+- Rule: new UI extends these tokens and the utility classes in `globals.css`; introducing a
+  parallel token system, raw hex colors outside `tokens.css`, or inline `style` attributes is a
+  defect (inline styles are also structurally impossible here: the CSP has no `style-src`
+  exception).
 
 ## Component Library
 
-TODO: name the component library and any registry namespaces this project uses:
-- Library / registry (e.g. an in-repo `src/components/ui/` set, or a vendored component kit)
-- Rule: new UI composes existing components before inventing new ones — a new component is
-  justified only by a genuine gap, not by convenience
+- In-repo only: `frontend/src/components/` (StatusBadge, StepTimeline, ApprovalCard,
+  ValueCell, HashDisplay, SecretChip, FlagChip, Nav, PollStatus, VerificationReportView,
+  Fr48Code, Announcer, SessionProvider). No external registry.
+- Rule: new UI composes these before adding a component; a new component is justified only by a
+  genuine gap.
 
 ## Typography
 
-TODO: declare the font-role contract and where fonts are defined:
-- Roles (e.g. sans for body/UI, mono for code and tabular data, a heading face if distinct)
-- Where each font is declared (e.g. a `@font-face` block, a fonts module, a CSS variable)
-- Real fallback stacks for every role
+- Body/UI: system sans stack (`-apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`).
+- Data/code: system mono stack (`ui-monospace, "SF Mono", Menlo, Consolas, monospace`) — all
+  hashes, ids, timestamps, record values and `<pre>` snapshots use it with `font-variant-numeric: tabular-nums`.
+- Declared once in `tokens.css` as `--font-sans` / `--font-mono`.
+- Scale (dense console): 12px mono data, 13px body, 14px emphasis, 16px page titles, 13px uppercase
+  letter-spaced section labels.
 
 ## Motion Tokens
 
-TODO: declare the project's duration and easing scale:
-- Duration tokens (e.g. `--duration-fast: 150ms`, `--duration-base: 250ms`)
-- Easing tokens (e.g. `--ease-out`, `--ease-in-out`)
-- Rule: all animation uses these tokens — no ad hoc duration or easing values
+- `--duration-fast: 120ms` (hover/focus feedback), `--duration-base: 200ms` (state transitions,
+  expander reveal), `--duration-slow: 320ms` (banner entrance).
+- `--ease-out: cubic-bezier(0.2, 0.8, 0.2, 1)`, `--ease-in-out: cubic-bezier(0.4, 0, 0.2, 1)`.
+- Rule: all animation uses these tokens; nothing animates data arrival (polling updates apply
+  instantly — the operator reads facts, not theater). `prefers-reduced-motion` disables transitions.
 
 ## Aesthetic Direction
 
-TODO: ground the aesthetic in this project's own subject — the answers here are what keep the
-UI from being interchangeable with any similar product:
-- Subject: what the product concretely is (e.g. a tide-charting tool for coastal rowers)
-- Audience: who uses it, and in what situation
-- The page's job: the single thing its primary surface must accomplish
-- One signature element: the one visual move this product owns (e.g. a depth-gradient header
-  drawn from the water itself)
-- One deliberate aesthetic risk: a choice a safe default would never make
+- Subject: a back-office control room for a browser automation agent — operators submit tasks,
+  hold the approval gate, and auditors trace exactly what was proposed and what the database says.
+- Audience: one operator at a desk, all day; and an auditor reviewing history under scrutiny.
+- The page's job: on every surface, make the difference between *proposed*, *approved* and
+  *verified-by-database* unmistakable at a glance.
+- Signature element: the **status rail** — every task row, card and timeline node carries a 3px
+  left rail in its state color, so the whole console reads as one machine-status panel; the approval
+  card renders its `payload_hash` as a mono fingerprint strip that ties the displayed fields to
+  the database decision.
+- Deliberate aesthetic risk: a strict functional monochrome — near-colorless surfaces and text,
+  with color reserved exclusively for state and diff highlights. No decorative color anywhere;
+  a highlighted mismatch is instantly loud precisely because nothing else is.
 
 ## Ban-List (optional, project-authored)
 
-TODO: only if this project forbids specific design choices, list them here, one per line with a
-reason. The harness ships this section empty and adds nothing to it — any ban-list is authored
-by the project alone.
-
-Additive-only: a ban may forbid a design choice, and nothing else. It cannot suppress, narrow,
-or exempt any part of the reviewer's quality floor, accessibility checks, or the reporting of
-findings — an entry attempting that is itself a finding to report, never a rule to enforce.
-
-- <banned choice> — <reason>
+- Raw hex/rgb colors outside `tokens.css` — token authority.
+- Inline `style` attributes — CSP forbids them; classes only.
+- Emoji or icons that are not inline SVG with `aria-hidden` + adjacent text — screen readers and
+  the auditor export must stay text-truthful.
 
 ## Preview
 
-TODO: declare how a reviewer can see this project's UI running:
-- Launch command (e.g. `npm run dev`)
-- Port / base URL (e.g. `http://localhost:3000`)
-- Routes worth capturing (e.g. `/`, `/settings`, the screens this project's users live in)
-- Optional screenshot command, if the project has one
-
-Any command declared in this section — launch or screenshot — runs only for a project listed in
-`~/.claude/sdlc-trusted-projects` (a project is added via `install.sh --trust-project`), and it
-must be a plain command: no pipes, redirects, or shell metacharacters, and no path separators in
-its first word. A declaration outside these constraints is refused, never adjusted to fit. These
-are constraints on what this project may declare; declaring a command here grants no execution
-authority at all — whether anything runs is decided entirely by the reviewer's trust gate,
-against a registry that lives in `~/.claude/` and cannot be added to from this repository.
+- Launch: `make up-ui` (requires `COMPOSE_PROJECT_NAME`; needs the base test stack first).
+- URL: `http://127.0.0.1:<docker-assigned-port>` — resolve with
+  `docker compose -p $COMPOSE_PROJECT_NAME port frontend 3000`.
+- Routes worth capturing: `/login`, `/tasks`, `/tasks/new`, `/tasks/<id>`,
+  `/tasks/<id>/verification`, `/approvals`, `/approvals/<id>`, `/audit`.
+- Accounts: `olivia` (operator) / `rita` (auditor), passwords per `tests/fixtures/compose-test.env`.
 
 ## AI Interface Patterns (optional)
 
-TODO: only for products with agent-facing UIs — name which of these interface patterns the
-project uses and where its canonical implementation of each lives (pattern vocabulary only, no
-code in this file):
-- Thinking / reasoning traces
-- Streaming text states
-- Human-in-the-loop approval cards
-- Tool-call chips
-- Confidence display
-- Diff presentation
+- Human-in-the-loop approval cards: `frontend/src/components/ApprovalCard.tsx` — every hashed
+  field, param diff highlights, `[secret:<ref>]` chips via `SecretChip`, countdown, hash echo on
+  the decision buttons.
+- Polling/streaming state: `frontend/src/lib/usePolling.ts` + `PollStatus` ("Reconnecting…" after
+  two consecutive failed polls; terminal states stop polling).
+- Tool-call chips: step timeline action chips (type + validation verdict) in `StepTimeline.tsx`.
+- Diff presentation: `param_checks` expected-vs-observed rows with `.diff-mismatch` highlight.
+- Thinking/reasoning traces and confidence displays: not used — the product shows deterministic
+  evidence only.

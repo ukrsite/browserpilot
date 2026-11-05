@@ -1,0 +1,45 @@
+/* BrowserPilot console design tokens (.claude/rules/design.md source of truth).
+   Functional monochrome: near-colorless surfaces; color is reserved for state and diff. */
+:root {
+  /* font stacks (declared once here) */
+  --font-sans: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* surfaces and text — strict monochrome */
+  --bg: #0f1115;
+  --surface: #171a20;
+  --surface-raised: #1e222a;
+  --surface-sunken: #0b0d10;
+  --on-surface: #e8eaee;
+  --on-surface-muted: #9aa1ad;
+  --border: #2a2f3a;
+  --accent: #7fb3ff;
+  --on-accent: #0b1220;
+
+  /* state colors, each with foreground partner + tint background */
+  --state-ok: #4ecb8b;
+  --state-ok-on: #06281a;
+  --state-ok-tint: #123326;
+  --state-warn: #e8b13d;
+  --state-warn-on: #2b1f06;
+  --state-warn-tint: #3a2d10;
+  --state-err: #f0716b;
+  --state-err-on: #300d0b;
+  --state-err-tint: #3c1714;
+  --state-info: #6fb6e8;
+  --state-info-on: #0a2233;
+  --state-info-tint: #122c40;
+  --state-neutral: #9aa1ad;
+  --state-neutral-on: #14161a;
+  --state-neutral-tint: #22262e;
+
+  /* motion scale */
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 320ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* status rail width (signature element) */
+  --rail: 3px;
+}

@@ -8,7 +8,7 @@ COMPOSE_TEST = docker compose -p $(COMPOSE_PROJECT_NAME) --env-file tests/fixtur
 export BP_EDGE_SERVICE ?= tracer-edge:8080
 INT_DIRS ?=
 
-.PHONY: require-project up-test down tracer lint test-fast
+.PHONY: require-project up-test up-ui down tracer tracer-ui lint test-fast
 
 require-project:
 	@if [ -z "$(COMPOSE_PROJECT_NAME)" ]; then \
@@ -17,11 +17,19 @@ require-project:
 up-test: require-project
 	$(COMPOSE_TEST) up -d --build --wait
 
+# Slice 8: the test stack plus the operator console (S9 folds frontend into the base file).
+up-ui: require-project
+	$(COMPOSE_TEST) -f docker-compose.ui.yml up -d --build --wait
+
 down: require-project
 	$(COMPOSE_TEST) down -v --remove-orphans
 
 tracer:
 	uv run pytest -m e2e tests/e2e/test_tracer_customer_scope.py -x
+
+# Same tracer through the frontend same-origin proxy instead of the nginx sidecar.
+tracer-ui:
+	BP_EDGE_SERVICE=frontend:3000 uv run pytest -m e2e tests/e2e/test_tracer_customer_scope.py -x
 
 lint:
 	uv run ruff check .

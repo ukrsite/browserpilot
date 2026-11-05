@@ -1,0 +1,121 @@
+"use client";
+// Approval queue (TC-20.3/4/7): every row links to its detail page; the queue itself carries zero
+// mutating controls for both roles (decisions live on the detail card). A ?status= filter passes
+// through; an unknown value is refused by the API and echoed here by name.
+import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
+import { apiJson, ApiFailure } from "@/lib/api";
+import { ApprovalList, type ApprovalView } from "@/lib/schemas";
+import { ApprovalBadge } from "@/components/StatusBadge";
+import { fmtDateTime } from "@/lib/format";
+
+const STATUSES = ["pending", "approved", "rejected", "expired", "cancelled"] as const;
+
+function Queue(): ReactNode {
+  const pathname = usePathname();
+  const search = useSearchParams();
+  const statusParam = search.get("status");
+  const [items, setItems] = useState<ApprovalView[] | null>(null);
+  const [unknown, setUnknown] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const qs = statusParam ? `?status=${encodeURIComponent(statusParam)}` : `?${STATUSES.map((s) => `status=${s}`).join("&")}`;
+    apiJson(ApprovalList, `/approvals${qs}`)
+      .then((l) => {
+        if (!active) return;
+        setItems(l.items);
+        setUnknown(null);
+      })
+      .catch((e: unknown) => {
+        if (!active) return;
+        if (e instanceof ApiFailure && e.status === 422 && statusParam) {
+          // the API refuses an unknown status by generic message — name the raw value here
+          setUnknown(statusParam);
+          apiJson(ApprovalList, `/approvals?${STATUSES.map((s) => `status=${s}`).join("&")}`)
+            .then((l) => active && setItems(l.items))
+            .catch(() => active && setItems([]));
+        } else {
+          setItems([]);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [statusParam]);
+
+  const options = useMemo(() => STATUSES.join(", "), []);
+
+  function onSelect(value: string): void {
+    const q = new URLSearchParams();
+    if (value) q.set("status", value);
+    const task = search.get("task_id");
+    if (task) q.set("task_id", task);
+    window.location.assign(`${pathname}${q.size ? `?${q.toString()}` : ""}`);
+  }
+
+  return (
+    <div className="stack">
+      <h1>Approvals</h1>
+      <p className="row">
+        <label htmlFor="status-filter">Status</label>{" "}
+        <select id="status-filter" defaultValue={statusParam ?? ""} onChange={(e) => onSelect(e.target.value)}>
+          <option value="">All active and decided</option>
+          {options.split(", ").map((s) => (
+            <option key={s} value={s}>
+              {s.charAt(0).toUpperCase() + s.slice(1)}
+            </option>
+          ))}
+        </select>
+      </p>
+      {unknown ? (
+        <p className="error-banner">
+          <code className="chip">INVALID_STATUS</code> Unknown approval status &ldquo;{unknown}&rdquo;.
+        </p>
+      ) : null}
+      {!items ? (
+        <p className="muted">Loading…</p>
+      ) : items.length === 0 ? (
+        <p className="muted">No pending approvals.</p>
+      ) : (
+        <table className="grid">
+          <thead>
+            <tr>
+              <th>Task</th>
+              <th>Kind</th>
+              <th>Status</th>
+              <th>Requested</th>
+              <th>Decided</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((a) => (
+              <tr key={a.id}>
+                <td>
+                  <Link href={`/approvals/${a.id}`}>{a.summary ?? a.task_instruction_excerpt ?? "approval"}</Link>
+                </td>
+                <td>
+                  <code className="mono">{a.kind}</code>
+                </td>
+                <td>
+                  <ApprovalBadge status={a.status} />
+                </td>
+                <td className="mono">{fmtDateTime(a.requested_at)}</td>
+                <td className="mono">{a.decided_at ? fmtDateTime(a.decided_at) : fmtDateTime(a.expires_at)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+export default function ApprovalsPage(): ReactNode {
+  return (
+    <Suspense fallback={<p className="muted">Loading…</p>}>
+      <Queue />
+    </Suspense>
+  );
+}

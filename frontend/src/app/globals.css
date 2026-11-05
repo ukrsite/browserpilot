@@ -1,0 +1,153 @@
+@import "../styles/tokens.css";
+
+/* ---- base ---- */
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--on-surface);
+  font: 13px/1.45 var(--font-sans);
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, .mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+h1 { font-size: 16px; margin: 0 0 8px; font-weight: 600; }
+h2 { font-size: 14px; margin: 18px 0 6px; font-weight: 600; }
+button {
+  font: inherit;
+  background: var(--surface-raised);
+  color: var(--on-surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out);
+}
+button:hover { background: var(--border); }
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+button:disabled { color: var(--on-surface-muted); cursor: default; }
+input, textarea, select {
+  font: inherit;
+  color: var(--on-surface);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 6px;
+}
+label { color: var(--on-surface-muted); }
+
+/* ---- layout ---- */
+/* Nav follows main in the DOM (tab order: skip link → table first, TC-23.1) and is lifted
+   visually above the content with flex order. */
+.shell { max-width: 1200px; margin: 0 auto; padding: 0 16px 48px; display: flex; flex-direction: column; }
+.shell > .nav { order: -1; }
+.nav {
+  display: flex; align-items: center; gap: 14px;
+  padding: 10px 0; margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.nav .spacer { flex: 1; }
+.skip-link {
+  position: absolute; left: -9999px; top: 0;
+  background: var(--surface-raised); padding: 6px 10px; border-radius: 4px; z-index: 10;
+}
+.skip-link:focus { left: 8px; }
+.card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 6px; padding: 12px 14px; margin-bottom: 14px;
+}
+.muted { color: var(--on-surface-muted); }
+.label {
+  font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em;
+  color: var(--on-surface-muted); margin: 0 0 4px;
+}
+.stack > * + * { margin-top: 8px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.notice {
+  border: 1px solid var(--state-info); color: var(--on-surface);
+  background: var(--state-info-tint); border-radius: 4px; padding: 6px 10px;
+}
+.error-banner {
+  border: 1px solid var(--state-err); background: var(--state-err-tint);
+  border-radius: 4px; padding: 6px 10px;
+}
+
+/* ---- tables ---- */
+table.grid { border-collapse: collapse; width: 100%; }
+table.grid th {
+  text-align: left; font-weight: 600; color: var(--on-surface-muted);
+  font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;
+  padding: 4px 8px; border-bottom: 1px solid var(--border);
+}
+table.grid td { padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+table.grid td.mono { font-size: 12px; }
+.rail { border-left: var(--rail) solid var(--border); }
+.rail-ok { border-left-color: var(--state-ok); }
+.rail-warn { border-left-color: var(--state-warn); }
+.rail-err { border-left-color: var(--state-err); }
+.rail-info { border-left-color: var(--state-info); }
+
+/* ---- badges & chips ---- */
+.badge {
+  display: inline-block; border-radius: 999px; padding: 1px 8px;
+  font-size: 12px; white-space: nowrap;
+}
+.badge-ok { background: var(--state-ok-tint); color: var(--state-ok); }
+.badge-warn { background: var(--state-warn-tint); color: var(--state-warn); }
+.badge-err { background: var(--state-err-tint); color: var(--state-err); }
+.badge-info { background: var(--state-info-tint); color: var(--state-info); }
+.badge-neutral { background: var(--state-neutral-tint); color: var(--state-neutral); }
+.chip {
+  display: inline-block; background: var(--surface-raised);
+  border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; font-size: 12px;
+}
+.chip.secret { border-style: dashed; color: var(--on-surface-muted); }
+.hash-strip {
+  display: block; background: var(--surface-sunken); border: 1px solid var(--border);
+  border-radius: 4px; padding: 4px 8px; font-size: 12px; overflow-wrap: anywhere;
+}
+
+/* ---- approval card specifics ---- */
+tr.param-check td { font-family: var(--font-mono); font-size: 12px; }
+tr.param-check.mismatch td { background: var(--state-err-tint); }
+tr.param-check.mismatch td:nth-child(3) { color: var(--state-err); }
+.countdown { color: var(--state-warn); font-variant-numeric: tabular-nums; }
+
+/* ---- step timeline ---- */
+ul.step-list { list-style: none; margin: 0; padding: 0; }
+ul.step-list > li {
+  border-left: var(--rail) solid var(--state-info);
+  background: var(--surface); border-radius: 0 4px 4px 0;
+  padding: 6px 10px; margin-bottom: 6px;
+  transition: background var(--duration-base) var(--ease-in-out);
+}
+ul.step-list > li.rail-ok { border-left-color: var(--state-ok); }
+ul.step-list > li.rail-warn { border-left-color: var(--state-warn); }
+ul.step-list > li.rail-err { border-left-color: var(--state-err); }
+ul.step-list > li.invalid { background: var(--state-err-tint); }
+ul.step-list > li p { margin: 2px 0; }
+
+/* ---- polling / announcements ---- */
+.poll-status { font-size: 12px; color: var(--on-surface-muted); }
+.poll-status.live::before { content: "● "; color: var(--state-ok); }
+.poll-status.reconnecting::before { content: "● "; color: var(--state-warn); }
+.live-region { font-size: 13px; }
+
+/* ---- whitespace markers (verification expected/actual) ---- */
+.ws-marker { color: var(--on-surface-muted); font-weight: 700; }
+
+/* ---- report checks ---- */
+tr.check-row td { font-family: var(--font-mono); font-size: 12px; }
+.attempt-list { margin: 4px 0 0; padding-left: 16px; }
+
+/* ---- motion preference ---- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}
