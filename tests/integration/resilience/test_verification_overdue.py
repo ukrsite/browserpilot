@@ -132,17 +132,19 @@ def _age_more(sqlx: Any, table: str, where: str, delta: float) -> int:
     return int(rows[0]["n"])
 
 
-def _overdue_rows(sqlx: Any, task_id: str) -> list[dict[str, Any]]:
-    return sqlx("owner")(
+def _overdue_rows(run: Any, task_id: str) -> list[dict[str, Any]]:
+    # ``run`` is a ROLE-BOUND runner (sqlx("owner")), not the factory -- calling ("owner") on it
+    # would execute the literal string 'owner' as SQL
+    return run(
         "SELECT payload FROM audit_events WHERE task_id = %s AND event_type = 'task.verification_overdue'",
         [task_id],
     )
 
 
-def _ready(client: httpx.Client) -> tuple[int, dict[str, str], str]:
-    r = client.get("/ready")
-    body = r.json()
-    return r.status_code, body["checks"], body["status"]
+def _ready(probe: Any) -> tuple[int, dict[str, str], str]:
+    # root endpoint: not proxied by the edge since the S8 nginx hop -- probe inside the api container
+    code, body = probe("/ready")
+    return code, body["checks"], body["status"]
 
 
 # --------------------------------------------------------------------------------------------- TC-7.16 / 26.4 / 26.5
@@ -220,7 +222,7 @@ def test_stalled_verification_is_marked_once_and_a_live_verifier_completes_it(
 
 @pytest.mark.tc("TC-26.3")
 def test_dead_verifier_goes_not_ready_and_claims_nothing(
-    operator_client: httpx.Client, sqlx, sp, clock, kill
+    operator_client: httpx.Client, sqlx, sp, clock, kill, api_probe
 ) -> None:
     """A stopped verifier ages its heartbeat into /ready=503, and while it is dead a VERIFYING task is
     claimed by nobody -- no lease, no report; readiness heals when it returns."""
@@ -229,7 +231,7 @@ def test_dead_verifier_goes_not_ready_and_claims_nothing(
     task_id = ""
     try:
         assert clock.shift_heartbeat("verifier", STALE + 1.0) >= 1, "no verifier heartbeat row to age"
-        code, checks, status = _ready(operator_client)
+        code, checks, status = _ready(api_probe)
         assert code == 503 and status == "not_ready" and checks["verifier"] == "fail", checks
 
         task_id = _submit(operator_client, NEW_CUSTOMER)
@@ -244,37 +246,37 @@ def test_dead_verifier_goes_not_ready_and_claims_nothing(
             int(sqlx("owner")("SELECT count(*) AS n FROM verification_reports WHERE task_id = %s", [task_id])[0]["n"])
             == 0
         )
-        assert _ready(operator_client)[0] == 503
+        assert _ready(api_probe)[0] == 503
     finally:
         kill.start("verifier")
         kill.wait_running("verifier")
 
     assert _run_to_terminal(operator_client, task_id)["status"] == "SUCCEEDED"
     deadline = time.monotonic() + 20  # the verifier beats every couple of seconds; startup beat is immediate
-    while time.monotonic() < deadline and _ready(operator_client)[0] != 200:
+    while time.monotonic() < deadline and _ready(api_probe)[0] != 200:
         time.sleep(0.5)
-    assert _ready(operator_client)[0] == 200, "readiness must heal when the verifier returns"
+    assert _ready(api_probe)[0] == 200, "readiness must heal when the verifier returns"
 
 
 # --------------------------------------------------------------------------------------------- TC-26.6 (a) /ready boundary
 
 
 @pytest.mark.tc("TC-26.6")
-def test_ready_staleness_boundary_is_exactly_30_seconds(operator_client: httpx.Client, sqlx, kill) -> None:
+def test_ready_staleness_boundary_is_exactly_30_seconds(operator_client: httpx.Client, sqlx, kill, api_probe) -> None:
     """Both heartbeat sources flip at the same 30 s line, and the flip is isolated to its own checks:
     just-inside reads ok, past it reads fail, a live neighbour stays green. Dead sources age monotonically
     and the rows are placed at exactly ``INSIDE`` seconds inside one UPDATE, so the boundary carries no race."""
-    code, checks, _ = _ready(operator_client)
+    code, checks, _ = _ready(api_probe)
     assert code == 200 and all(v == "ok" for v in checks.values()), checks  # healthy baseline
 
     # -- orchestrator row: while dead it never re-beats; the verifier (alive, 2 s cadence) stays green
     kill.stop("orchestrator")
     try:
         assert _set_age(sqlx, "orchestrator_status", "id = 1", INSIDE) == 1
-        code, checks, _ = _ready(operator_client)
+        code, checks, _ = _ready(api_probe)
         assert code == 200 and checks["provider_config"] == "ok", checks  # 29.6 s: still inside
         assert _age_more(sqlx, "orchestrator_status", "id = 1", STALE + 1.0 - INSIDE) == 1
-        code, checks, status = _ready(operator_client)
+        code, checks, status = _ready(api_probe)
         assert code == 503 and status == "not_ready", checks
         for k in ("provider_config", "browser_worker", "mock_app"):
             assert checks[k] == "fail", (k, checks)
@@ -287,10 +289,10 @@ def test_ready_staleness_boundary_is_exactly_30_seconds(operator_client: httpx.C
     kill.stop("verifier")
     try:
         assert _set_age(sqlx, "service_heartbeats", "service = 'verifier'", INSIDE) == 1
-        code, checks, _ = _ready(operator_client)
+        code, checks, _ = _ready(api_probe)
         assert code == 200 and checks["verifier"] == "ok", checks
         assert _age_more(sqlx, "service_heartbeats", "service = 'verifier'", STALE + 1.0 - INSIDE) == 1
-        code, checks, _ = _ready(operator_client)
+        code, checks, _ = _ready(api_probe)
         assert code == 503 and checks["verifier"] == "fail", checks
         assert checks["postgres"] == "ok", "the other checks keep answering -- no blanket failure"
     finally:

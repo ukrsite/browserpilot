@@ -116,7 +116,7 @@ def _kinds(sqlx: Any, task_id: str) -> list[tuple[str, str, Any]]:
     return [
         (r["kind"], r["status"], r["consumed_at"])
         for r in sqlx("owner")(
-            "SELECT kind, status, consumed_at FROM approvals WHERE task_id = %s ORDER BY created_at, id",
+            "SELECT kind, status, consumed_at FROM approvals WHERE task_id = %s ORDER BY requested_at, id",
             [task_id],
         )
     ]
@@ -154,7 +154,9 @@ def test_decided_approval_is_immutable_single_use(scn, SQLX):
     for role in ("bp_api", "bp_orch", "bp_verifier"):
         assert SQLX.sqlstate(role, "UPDATE approvals SET status = 'pending' WHERE id = $1", t.approval) == "42501"
         assert SQLX.sqlstate(role, "UPDATE approvals SET payload = '{\"forged\":1}'::jsonb WHERE id = $1", t.approval) == "42501"
-    assert SQLX.sqlstate("bp_owner", "UPDATE approvals SET payload = '{}'::jsonb WHERE id = $1", t.approval) == "23514"
+    # a DIFFERENT payload must be written for the guard to have something to refuse -- the scenario's
+    # approvals carry '{}' and an equal-value rewrite is a no-op the immutability check cannot see
+    assert SQLX.sqlstate("bp_owner", "UPDATE approvals SET payload = '{\"forged\":1}'::jsonb WHERE id = $1", t.approval) == "23514"
     # a decided row cannot be forged in at all
     t2 = scn.task(state="RUNNING")
     forged = (
@@ -165,11 +167,28 @@ def test_decided_approval_is_immutable_single_use(scn, SQLX):
     assert SQLX.sqlstate("bp_orch", forged, t2.id, "b" * 64) == "23514"
     assert SQLX.sqlstate("bp_api", forged, t2.id, "b" * 64) in ("42501", "23514")
 
-    # consume is orchestrator-only, once, and only while RUNNING
+    # consume is the orchestrator's alone, once, and only while the task is RUNNING (schema 3.6a/B6).
+    # approval_decide moves the task back to RUNNING, so the real consume path must succeed for bp_orch --
+    # what is refused is any OTHER role, a second write, and a write while the task left RUNNING
     assert t.decide("approve") == "approved"
     assert t.decide("approve") == "already_decided"
-    assert SQLX.sqlstate("bp_api", "UPDATE approvals SET consumed_at = now() WHERE id = $1", t.approval) == "42501"
-    assert SQLX.sqlstate("bp_orch", "UPDATE approvals SET consumed_at = now() WHERE id = $1", t.approval) in ("23514", "42501")
+    for role in ("bp_api", "bp_verifier"):
+        assert SQLX.sqlstate(role, "UPDATE approvals SET consumed_at = now() WHERE id = $1", t.approval) == "42501"
+    assert SQLX.sqlstate("bp_orch", "UPDATE approvals SET consumed_at = now() WHERE id = $1", t.approval) is None
+    assert SQLX.val("bp_owner", "SELECT consumed_at IS NOT NULL FROM approvals WHERE id = $1", t.approval)
+    assert (
+        SQLX.sqlstate(
+            "bp_orch", "UPDATE approvals SET consumed_at = now() + interval '1 minute' WHERE id = $1", t.approval
+        )
+        == "23514"
+    ), "consumption happens exactly once"
+    t3 = scn.task(state="AWAITING_APPROVAL")
+    first = t3.approval
+    assert t3.decide("approve") == "approved"  # the task is back to RUNNING
+    t3.to_awaiting()  # the legal way out of RUNNING: a new step parks the task again
+    assert (
+        SQLX.sqlstate("bp_orch", "UPDATE approvals SET consumed_at = now() WHERE id = $1", first) == "23514"
+    ), "an approved row cannot be consumed while its task is no longer RUNNING"
 
     assert int(SQLX.val("bp_owner", "SELECT count(*) FROM approvals WHERE id = $1", t.approval)) == 1
     assert int(
@@ -280,7 +299,7 @@ def test_consumed_approvals_cannot_unlock_a_second_submit(operator_client: httpx
     d0 = _dispatched(sqlx, task_id)
     for appr in decided:
         r = _decide(operator_client, appr, "approve")
-        assert r.status_code == 409 and r.json()["error"]["code"] == "ALREADY_DECIDED", (r.status_code, r.text)
+        assert r.status_code == 409 and r.json()["error"]["code"] == "APPROVAL_ALREADY_DECIDED", (r.status_code, r.text)
     time.sleep(5.0)  # a quiet window: a re-authorized submit would show up inside it
     assert mock_api.counts() == before and _dispatched(sqlx, task_id) == d0
 
@@ -324,10 +343,16 @@ def test_one_active_task_per_profile_index_enforced(SQLX, scn) -> None:
     t1 = scn.task(state="RUNNING")
     t2 = scn.task(state="PENDING")
     SQLX.run("bp_owner", "UPDATE tasks SET target_profile = $2 WHERE id = $1", t2.id, t1.profile)
+    # the claim must also satisfy tasks_params_before_run/params_scope (the real scheduler writes the
+    # extracted params with the RUNNING edge) -- otherwise a CHECK refuses the row before the partial
+    # index is consulted; t1 is RUNNING, so its params are the legal shape
+    params = SQLX.val("bp_owner", "SELECT params FROM tasks WHERE id = $1", t1.id)
     st = SQLX.sqlstate(
         "bp_orch",
-        "UPDATE tasks SET status = 'RUNNING', lease_owner = 'orch-2', lease_expires_at = now() + interval '5 minutes' WHERE id = $1",
+        "UPDATE tasks SET status = 'RUNNING', params = $2, lease_owner = 'orch-2',"
+        " lease_expires_at = now() + interval '5 minutes' WHERE id = $1",
         t2.id,
+        params,
     )
     assert st == "23505", "the unique-active partial index must arbitrate same-profile concurrency"
     assert SQLX.val("bp_owner", "SELECT status FROM tasks WHERE id = $1", t2.id) == "PENDING"

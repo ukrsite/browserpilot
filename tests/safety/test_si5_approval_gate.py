@@ -143,7 +143,7 @@ def test_decision_replay_executes_exactly_once(operator_client: httpx.Client, sq
     assert first.status_code == 200, first.text
     replay = _decide(operator_client, appr, "approve")  # same approval id, same hash, again
     assert replay.status_code == 409, replay.text
-    assert replay.json()["error"]["code"] == "ALREADY_DECIDED", replay.json()
+    assert replay.json()["error"]["code"] == "APPROVAL_ALREADY_DECIDED", replay.json()
     assert (
         sqlx("owner")(
             "SELECT count(*) AS n FROM audit_events WHERE task_id = %s AND event_type = 'approval.invalid_attempt'"

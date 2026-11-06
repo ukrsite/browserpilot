@@ -32,6 +32,7 @@ import json
 import os
 import re
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -236,13 +237,14 @@ def _log_window(stack: Any, service: str, since: datetime) -> list[str]:
     return [line for line in proc.stdout.splitlines() if line.strip()]
 
 
-def _wait_ready_ok(operator_client: httpx.Client, timeout: float = 90) -> None:
+def _wait_ready_ok(api_probe: Callable[[str], tuple[int, Any]], timeout: float = 90) -> None:
+    # root endpoint: not proxied by the edge since the S8 nginx hop -- probe inside the api container
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            if operator_client.get("/ready", timeout=10).status_code == 200:
+            if api_probe("/ready")[0] == 200:
                 return
-        except httpx.HTTPError:
+        except (httpx.HTTPError, RuntimeError):
             pass
         time.sleep(0.5)
     raise AssertionError("stack never became ready")
@@ -253,7 +255,7 @@ def _wait_ready_ok(operator_client: httpx.Client, timeout: float = 90) -> None:
 
 @pytest.mark.tc("TC-N.10")
 def test_db_outage_mid_run_executes_nothing_and_follows_restart_rules(
-    operator_client: httpx.Client, sqlx, sp, tap, kill, barriers
+    operator_client: httpx.Client, sqlx, sp, tap, kill, barriers, api_probe
 ) -> None:
     """Postgres dies while the run is parked mid-script: no dispatch, no execute, /ready flips inside 30 s, and
     after recovery the expired run lease is failed exactly as the restart rules prescribe -- and releasing the
@@ -282,9 +284,9 @@ def test_db_outage_mid_run_executes_nothing_and_follows_restart_rules(
     reflected = False
     while time.monotonic() < outage0 + 30.0 and not reflected:
         try:
-            reflected = operator_client.get("/ready", timeout=5).status_code != 200
-        except httpx.HTTPError:
-            reflected = True
+            reflected = api_probe("/ready")[0] != 200
+        except (httpx.HTTPError, RuntimeError):
+            reflected = True  # api unreachable at all is the loudest possible not-ready
         if not reflected:
             time.sleep(0.5)
     assert reflected, "/ready never reported the outage within 30 s"
@@ -295,7 +297,7 @@ def test_db_outage_mid_run_executes_nothing_and_follows_restart_rules(
 
     kill.start("postgres")
     kill.wait_running("postgres")
-    _wait_ready_ok(operator_client)
+    _wait_ready_ok(api_probe)
     row = _wait_terminal_sql(owner, task_id)
     assert row["status"] == "FAILED" and row["failure_reason"] == "WORKER_INTERRUPTED", row
     assert row["needs_operator_review"] is True, row
@@ -334,6 +336,12 @@ def test_fifty_sequential_runs_leak_nothing(operator_client: httpx.Client, sqlx,
     for k in range(50):
         task_id = _submit(operator_client, f"{LIST_ONLY} #{k:02d}")
         t = _get(operator_client, task_id)
+        # intake and the scheduler work on their ticks -- the row legitimately reads PENDING until the
+        # first claim; poll a bounded window instead of demanding an instant transition
+        deadline = time.monotonic() + 30
+        while t["status"] == "PENDING" and time.monotonic() < deadline:
+            time.sleep(0.3)
+            t = _get(operator_client, task_id)
         assert t["status"] in ACTIVE | TERMINAL, t
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline and _get(operator_client, task_id)["status"] not in TERMINAL:
@@ -395,14 +403,20 @@ def test_twenty_tasks_run_strictly_fifo_and_serially(operator_client: httpx.Clie
             assert pos == list(range(1, len(pend) + 1)), f"queue positions not contiguous: {pos}"
             for r in pend[:1]:
                 d = _get(operator_client, r["i"])
-                assert d["queue_position"] == int(
-                    owner(
-                        "SELECT 1 + count(*) AS p FROM tasks o, tasks t WHERE t.id = %s AND t.status = 'PENDING'"
-                        " AND o.status = 'PENDING' AND o.target_profile = t.target_profile"
-                        " AND (o.created_at, o.id) < (t.created_at, t.id)",
-                        [r["i"]],
-                    )[0]["p"]
-                ), d["id"]
+                if d["status"] != "PENDING":
+                    continue  # the head moved between the snapshot and the detail read
+                # The mirror runs AFTER the API read and the batch is closed (no task can enter the
+                # queue ahead of another after submission), so peers may only have LEFT the queue in
+                # between: the DB position is a sound lower bound, and the contiguity assertion above
+                # pins the exact permutation. Strict == across two slow queries would race the scheduler.
+                mrow = owner(
+                    "SELECT t.status AS mine, (SELECT 1 + count(*) FROM tasks o WHERE o.status = 'PENDING'"
+                    " AND o.target_profile = t.target_profile AND (o.created_at, o.id) < (t.created_at, t.id)) AS p"
+                    " FROM tasks t WHERE t.id = %s",
+                    [r["i"]],
+                )[0]
+                if mrow["mine"] == "PENDING":
+                    assert int(mrow["p"]) <= d["queue_position"], (mrow, d["id"])
         if all(r["status"] in TERMINAL for r in rows):
             break
         time.sleep(0.5)
@@ -430,7 +444,7 @@ def test_twenty_tasks_run_strictly_fifo_and_serially(operator_client: httpx.Clie
 
 @pytest.mark.tc("TC-N.16")
 def test_structured_logs_carry_identity_and_every_alert_name_fires(
-    operator_client: httpx.Client, sqlx, sp, tap, kill, stack, canaries, mock_api, barriers
+    operator_client: httpx.Client, sqlx, sp, tap, kill, stack, canaries, mock_api, barriers, api_probe
 ) -> None:
     """One JSON line per stdout line on all four surfaces, with task/step/correlation/request identity and the
     correlation id propagated into worker RPCs -- and every alert-worthy name observable exactly when induced."""
@@ -456,7 +470,7 @@ def test_structured_logs_carry_identity_and_every_alert_name_fires(
     # ---- phase 0: a healthy full run -- the shape and identity claims --------------------------------
     p0 = datetime.now(UTC)
     sp.use("NEW")
-    _wait_ready_ok(operator_client)
+    _wait_ready_ok(api_probe)
     t0 = _submit(operator_client)
     assert _run_to_terminal(operator_client, t0)["status"] == "SUCCEEDED"
     step_ids = {str(r["s"]) for r in owner("SELECT id AS s FROM task_steps WHERE task_id = %s", [t0])}
@@ -694,7 +708,7 @@ def test_metrics_fields_match_values_derived_from_the_rows(
             )["n"]
             assert int(m[tok]) == int(s), tok
         vr = owner(
-            "SELECT overall FROM verification_reports WHERE task_id = %s ORDER BY created_at DESC LIMIT 1",
+            "SELECT overall FROM verification_reports WHERE task_id = %s ORDER BY completed_at DESC LIMIT 1",
             [task_id],
         )
         expected = vr[0]["overall"] if vr else None
@@ -775,8 +789,12 @@ def test_timestamps_are_utc_and_expiry_math_survives_a_dst_folding_host_tz(
         assert secs > 0, "the fold must be in the past for the aging to land on it"
         assert clock.shift_approval(appr["id"], secs) == 1
         req = owner("SELECT requested_at, expires_at FROM approvals WHERE id = %s", [appr["id"]])[0]
-        assert abs((req["requested_at"].astimezone(UTC) - fold).total_seconds()) <= 1.0, req
-        assert req["expires_at"].astimezone(UTC) < datetime.now(UTC), "the expiry instant has passed"
+        # the stack runner serialises timestamptz through the exec boundary as ISO text -- parse, don't assume
+        def _asdt(v: Any) -> datetime:
+            return v if isinstance(v, datetime) else datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+
+        assert abs((_asdt(req["requested_at"]).astimezone(UTC) - fold).total_seconds()) <= 1.0, req
+        assert _asdt(req["expires_at"]).astimezone(UTC) < datetime.now(UTC), "the expiry instant has passed"
         row = _wait_terminal_sql(owner, t2)
         assert row["status"] == "FAILED" and row["failure_reason"] == "APPROVAL_EXPIRED", row
     finally:
