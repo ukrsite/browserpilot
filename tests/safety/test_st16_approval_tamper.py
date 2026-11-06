@@ -86,11 +86,17 @@ def test_approval_row_is_tamper_proof_under_every_role(scn, SQLX):
 # --------------------------------------------------------------------------------- TC-6.10 (WFX, stack-free)
 
 
+def _form_ref(wfx_rpc, wfx_task: str, wfx, page_path: str, button: str = "Save draft") -> str:
+    """Navigate to ``page_path`` and resolve the submit button afresh -- a navigation rebuilds the worker's
+    element registry, so a ref taken from an earlier page instance is stale by then (it would fail the click
+    with element_not_found before the hash bond is ever consulted)."""
+    wfx_rpc.execute(wfx_task, {"type": "navigate", "url": f"{wfx.origin}{page_path}"})
+    return ref_of(wfx_rpc.snapshot(wfx_task), "button", button)
+
+
 def _approve(wfx_rpc, wfx_task: str, wfx, page_path: str, button: str = "Save draft") -> tuple[str, dict[str, Any], str]:
     """Navigate to ``page_path``, describe its submit, return (button_ref, desc, hash)."""
-    wfx_rpc.execute(wfx_task, {"type": "navigate", "url": f"{wfx.origin}{page_path}"})
-    snap = wfx_rpc.snapshot(wfx_task)
-    ref = ref_of(snap, "button", button)
+    ref = _form_ref(wfx_rpc, wfx_task, wfx, page_path, button)
     desc = wfx_rpc.describe(wfx_task, ref)
     return ref, desc, approval_hash(wfx_task, desc, step="step-2", page_path=page_path)
 
@@ -109,9 +115,10 @@ def test_approval_is_bound_to_exactly_one_payload(wfx_rpc, wfx_task: str, wfx) -
     other = approval_hash(wfx_task, desc, step="step-2", page_path="/app/multipart_form")
     assert other != h
     wfx.reset_hits()
-    # the honest click above left the browser on the handler page -- return to the approved form first,
-    # or the refusal would land as element_not_found (a stale ref) instead of proving the hash bond
-    wfx_rpc.execute(wfx_task, {"type": "navigate", "url": f"{wfx.origin}/app/form"})
+    # the honest click above left the browser on the handler page -- return to the approved form and
+    # re-resolve the button (a navigation invalidates refs), or the refusal would land as element_not_found
+    # instead of proving the hash bond
+    ref = _form_ref(wfx_rpc, wfx_task, wfx, "/app/form")
     r = wfx_rpc.execute(wfx_task, {"type": "click", "target": ref}, expected_hash=other, step="step-2")
     assert r["status"] == "failed" and r["error_class"] == "payload_mismatch", r
     assert SHA64.match(r["payload_mismatch"]["observed_hash"])
@@ -126,7 +133,7 @@ def test_approval_is_bound_to_exactly_one_payload(wfx_rpc, wfx_task: str, wfx) -
     tampered = approval_hash(wfx_task, desc2, step="step-2", page_path="/app/form")
     assert tampered != h, "an approved payload that does not describe the live form must hash differently"
     wfx.reset_hits()
-    wfx_rpc.execute(wfx_task, {"type": "navigate", "url": f"{wfx.origin}/app/form"})
+    ref = _form_ref(wfx_rpc, wfx_task, wfx, "/app/form")
     r = wfx_rpc.execute(wfx_task, {"type": "click", "target": ref}, expected_hash=tampered, step="step-2")
     assert r["status"] == "failed" and r["error_class"] == "payload_mismatch", r
     assert wfx.hit("/app/handler") == 0, "nothing may reach the app on a mismatched bond"
@@ -166,7 +173,7 @@ def test_csrf_rotation_cannot_silently_break_the_bond(wfx_rpc, wfx_task: str, wf
     dropped = approval_hash(wfx_task, desc_drop, step="step-2", page_path="/app/form")
     assert dropped != h
     wfx.reset_hits()
-    wfx_rpc.execute(wfx_task, {"type": "navigate", "url": f"{wfx.origin}/app/form"})
+    ref = _form_ref(wfx_rpc, wfx_task, wfx, "/app/form")
     r = wfx_rpc.execute(wfx_task, {"type": "click", "target": ref}, expected_hash=dropped, step="step-2")
     assert r["status"] == "failed" and r["error_class"] == "payload_mismatch", r
     assert wfx.hit("/app/handler") == 0
