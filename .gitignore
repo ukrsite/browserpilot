@@ -32,3 +32,9 @@ reports/
 
 # SP:custom writes per-test scripts here (tests/fixtures/plugins/scripts.py); never committed.
 tests/fixtures/scripts/custom/
+
+# Frontend build/test output (S8)
+frontend/next-env.d.ts
+frontend/tsconfig.tsbuildinfo
+frontend/playwright-report/
+frontend/test-results/

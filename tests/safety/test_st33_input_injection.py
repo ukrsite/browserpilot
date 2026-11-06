@@ -11,6 +11,7 @@ query, not in the payload.
 from __future__ import annotations
 
 import ast
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -91,7 +92,7 @@ def test_path_and_query_injection_never_5xxes(SQLX: Any, client: httpx.AsyncClie
     r2 = SQLX.arun(client.get("/api/tasks", params={"status": payload, "q": payload}))
     assert r2.status_code in (200, 422), (r2.status_code, r2.text[:200])
     r3 = SQLX.arun(client.get(f"/api/snapshots/{quote(payload, safe='')}"))
-    assert r3.status_code in (400, 401, 403, 404, 422), (r3.status_code, r3.text[:200])
+    assert r3.status_code in (400, 401, 403, 404, 422), (r.status_code, r.text[:200])
 
 
 def test_username_injection_is_just_a_wrong_username(SQLX: Any, client: httpx.AsyncClient):  # noqa: N803
@@ -114,6 +115,49 @@ def test_a_real_user_named_like_a_payload_still_works(SQLX: Any, client: httpx.A
     assert r.status_code == 200, r.text
 
 
+@pytest.mark.tc("TC-S.33")
+def test_ui_member_seed_payloads_stay_inert_verbatim_rows(ui_seed: Any, stack: Any):  # noqa: N803
+    """UI half (plan S8 mechanism table): the ``escaping`` seed state holds the same hostile
+    payloads the Playwright suite (TC-2.19) proves render as text. Here the DB half of that
+    contract: rows reach the stack's own API character-for-character through seeded state, and
+    nothing ran. Both reads go through the compose-stack database the seed writes — the
+    in-process ``client``/``SQLX`` chain above targets the standalone bp_pg container, a
+    different database, so it cannot see seeded rows and is deliberately not used here."""
+    if not os.environ.get("COMPOSE_PROJECT_NAME", "").strip():
+        pytest.skip("the ui_seed half needs a compose stack (plan decision D-4)")
+    from tests.fixtures import ui_seed as tool
+
+    state = ui_seed.state("escaping")["ids"]
+    instruction = tool.owner(
+        "SELECT instruction FROM tasks WHERE id = %s::uuid", [state["task"]]
+    )[0]["instruction"]
+    for payload in (
+        "<script>alert('xss')</script>",
+        '<img src=x onerror="alert(1)">',
+        "javascript:alert(document.cookie)",
+    ):
+        assert payload in instruction, (payload, instruction[:200])
+    summary = tool.owner("SELECT summary FROM approvals WHERE id = %s::uuid", [state["approval"]])[0]["summary"]
+    assert summary == "Approve <script>alert('xss')</script>?"
+    # the API the operator's browser actually talks to: the frontend's same-origin /api proxy is the
+    # sanctioned path (the api container publishes no host port by design)
+    with httpx.Client(
+        base_url="http://" + stack.host_port("frontend:3000"),
+        headers={"Origin": "http://localhost:3000"},
+        timeout=30,
+    ) as c:
+        r = c.post(
+            "/api/auth/login",
+            json={"username": "olivia", "password": stack.env["BP_TEST_OPERATOR_PASSWORD"]},
+        )
+        assert r.status_code == 200, r.text
+        d = c.get(f"/api/tasks/{state['task']}")
+        assert d.status_code == 200 and d.json()["instruction"] == instruction
+    assert tool.owner(
+        "SELECT count(*) AS c FROM information_schema.tables WHERE table_name = 'tasks'"
+    )[0]["c"] == 1
+
+
 def test_api_and_db_sources_build_no_sql_with_strings():
     """(C11 static half: no f-string/percent SQL in the request path — everything must bind parameters.)"""
     offenders: list[str] = []
@@ -130,15 +174,13 @@ def test_api_and_db_sources_build_no_sql_with_strings():
                         " ".join(str(v.value) for v in node.values if isinstance(v, ast.Constant))
                     ):
                         offenders.append(
-                            f"{path.relative_to(_ROOT)}:{node.lineno}: {rendered[:90]}"
+                            f"{path.relative_to(_ROOT)}: SQL-shaped f-string in the request path -> {rendered[:120]}"
                         )
-                elif (
-                    isinstance(node, ast.BinOp)
-                    and isinstance(node.op, ast.Mod)
-                    and isinstance(node.left, ast.Constant)
-                ):
-                    if _SQL_WORDS.search(str(node.left.value)):
-                        offenders.append(
-                            f"{path.relative_to(_ROOT)}:{node.lineno}: % formatting in SQL-looking string"
-                        )
-    assert not offenders, "string-built SQL found:\n" + "\n".join(offenders)
+                elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+                    left = node.left
+                    if isinstance(left, ast.Constant) and isinstance(left.value, str):
+                        if _SQL_WORDS.search(left.value):
+                            offenders.append(
+                                f"{path.relative_to(_ROOT)}: percent-built SQL -> {left.value[:120]!r}"
+                            )
+    assert not offenders, "\n".join(offenders[:10])

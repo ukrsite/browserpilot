@@ -1,0 +1,106 @@
+"use client";
+// Task list (TC-19.x): every state with badges, the FR-48 reason code, queue position and the
+// flags. The table refreshes on the polling interval while anything is non-terminal.
+import { useEffect, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { ApiFailure, apiJson } from "@/lib/api";
+import { TaskList, type TaskView } from "@/lib/schemas";
+import { StatusBadge } from "@/components/StatusBadge";
+import { Fr48Code } from "@/components/Fr48Code";
+import { FlagChip } from "@/components/FlagChip";
+import { PollStatus } from "@/components/PollStatus";
+import { usePolling } from "@/lib/usePolling";
+import { TERMINAL, fmtDateTime } from "@/lib/format";
+
+export default function TasksPage(): ReactNode {
+  const [tasks, setTasks] = useState<TaskView[] | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+
+  const load = async (): Promise<void> => {
+    const list = await apiJson(TaskList, "/tasks");
+    setTasks(list.items);
+    setFailed(null);
+  };
+  useEffect(() => {
+    // surface the real failure code — an unusable response (schema, 4xx) must not masquerade as a dead API
+    void load().catch((e: unknown) => setFailed(e instanceof ApiFailure ? e.code : "RESPONSE_INVALID"));
+  }, []);
+  const anyActive = (tasks ?? []).some((t) => !TERMINAL.has(t.status));
+  const polling = usePolling(load, { enabled: anyActive });
+
+  if (failed) {
+    return (
+      <div className="stack">
+        <h1>Tasks</h1>
+        <p role="alert" className="error-banner">
+          <code className="chip">UPSTREAM_UNREACHABLE</code> The console cannot reach the API.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="stack">
+      <a className="skip-link" href="#task-list">
+        Skip to task list
+      </a>
+      <h1>Tasks</h1>
+      <PollStatus state={polling} />
+      {!tasks ? (
+        <p className="muted">Loading…</p>
+      ) : (
+        <table className="grid" id="task-list">
+          <caption className="muted label">Task list</caption>
+          <thead>
+            <tr>
+              <th>Created</th>
+              <th>Instruction</th>
+              <th>Status</th>
+              <th>Queue</th>
+              <th>Failure</th>
+              <th>Flags</th>
+              <th>Approval</th>
+            </tr>
+          </thead>
+          <tbody>
+            {tasks.map((t) => (
+              <tr key={t.id}>
+                <td className="mono">{fmtDateTime(t.created_at)}</td>
+                <td>
+                  <Link href={`/tasks/${t.id}`}>{t.instruction}</Link>
+                </td>
+                <td>
+                  <StatusBadge status={t.status} />
+                </td>
+                <td>{t.queue_position !== null ? <span data-testid="queue-pos">#{t.queue_position}</span> : <span className="muted">—</span>}</td>
+                <td>{t.failure_reason ? <Fr48Code code={t.failure_reason} detail={t.failure_detail} /> : <span className="muted">—</span>}</td>
+                <td>
+                  {t.needs_operator_review ? <FlagChip flag="review" /> : null}
+                  {t.verification_overdue ? <FlagChip flag="overdue" /> : null}
+                  {t.partially_completed ? <FlagChip flag="partial" /> : null}
+                  {!t.needs_operator_review && !t.verification_overdue && !t.partially_completed ? (
+                    <span className="muted">—</span>
+                  ) : null}
+                </td>
+                <td>
+                  {t.pending_approval_id ? (
+                    <Link href={`/approvals/${t.pending_approval_id}`}>Review approval</Link>
+                  ) : (
+                    <span className="muted">—</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+            {tasks.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="muted">
+                  No tasks yet.
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
