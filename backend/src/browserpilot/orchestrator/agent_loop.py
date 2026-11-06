@@ -626,6 +626,10 @@ class AgentRunner:
         action = p.action
         assert isinstance(action, Finish)  # noqa: S101
         completed = action.outcome == "completed"
+        # model-emitted text may echo secret shapes (TC-S.08): the redactor runs BEFORE the 1000-clip so
+        # truncation can never split a shape into an unmatchable fragment; the sink audits applied kinds
+        summary, _ = self._redactor.redact(action.summary)
+        summary = summary[:1000]
         try:
             async with self._engine.begin() as conn:
                 if not await queue.fence_dispatch(
@@ -635,9 +639,7 @@ class AgentRunner:
                 await steps_repo.set_state(conn, p.step_id, "succeeded", expect=("proposed",))
                 if completed:
                     # RUNNING -> VERIFYING with finish_outcome='completed' in the SAME UPDATE
-                    ok = await tasks_repo.orch_finish_completed(
-                        conn, run.task_id, action.summary[:1000]
-                    )
+                    ok = await tasks_repo.orch_finish_completed(conn, run.task_id, summary)
                     to, reason = "VERIFYING", None
                 else:
                     ok = await tasks_repo.orch_update(
@@ -646,7 +648,7 @@ class AgentRunner:
                         expect_status="RUNNING",
                         status="FAILED",
                         failure_reason=FailureReason.AGENT_CANNOT_COMPLETE.value,
-                        failure_detail=action.summary[:1000],
+                        failure_detail=summary,
                         finish_outcome="cannot_complete",
                     )
                     to, reason = "FAILED", FailureReason.AGENT_CANNOT_COMPLETE.value
