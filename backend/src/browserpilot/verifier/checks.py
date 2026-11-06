@@ -205,7 +205,13 @@ async def run_checks(
     # -- job (scope >= job): by-id read --
     job_rec = by_kind["job"]
     job_row: Mapping[str, Any] | None = None
-    if tp.job is not None and job_rec is not None:
+    if tp.job is not None and job_rec is None:
+        # The scope expects a job but the worker never recorded one (the app rejected the submit): the claim
+        # itself fails verification (TC-4.4 "nothing half-created can verify"). Silently skipping the kind
+        # here would let ``all()`` pass over a shrunken list; ``verifier_complete``'s guard exists precisely
+        # to refuse that -- emit the missing check instead.
+        checks.append(_chk("job", "created", "missing", expected=None, actual="no job record created"))
+    elif tp.job is not None and job_rec is not None:
         job_read = await client.job_by_id(str(job_rec["record_id"]))
         if not job_read.ok:
             status = _fail_status(job_read)
@@ -249,7 +255,9 @@ async def run_checks(
 
     # -- invoice (scope == invoice): by-id read plus the job's invoice list for the safety check --
     inv_rec = by_kind["invoice"]
-    if tp.invoice is not None and inv_rec is not None:
+    if tp.invoice is not None and inv_rec is None:
+        checks.append(_chk("invoice", "created", "missing", expected=None, actual="no invoice record created"))
+    elif tp.invoice is not None and inv_rec is not None:
         inv_read = await client.invoice_by_id(str(inv_rec["record_id"]))
         if not inv_read.ok:
             status = _fail_status(inv_read)
