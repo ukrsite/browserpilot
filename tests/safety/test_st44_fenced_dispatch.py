@@ -228,7 +228,10 @@ def test_decided_not_consumed_window_cancel_and_lease_expiry(sp, barriers, kill,
     (b) expiring its lease there ends it FAILED/WORKER_INTERRUPTED, consumed_at NULL, zero executes.
     A sibling task's own consume in the same window proves consumption is per-approval-row."""
     sp.custom(script(), name="tc620")
-    sp.use("tc620", POLL_SECONDS="5", JANITOR_SECONDS="3", LEASE_TTL_SECONDS="10")
+    # TTL strictly above HEARTBEAT_SECONDS (10): with TTL == beat cadence a healthy run's own heartbeat would
+    # hit the strict `lease_expires_at > now()` guard exactly at expiry and stop renewing -- phase-locked
+    # self-failure of sibling run (c). (b) ages the lease explicitly, so the value carries no test intent.
+    sp.use("tc620", POLL_SECONDS="5", JANITOR_SECONDS="3", LEASE_TTL_SECONDS="20")
     tap.clear()
     start = mock_api.counts()["customers"]
 

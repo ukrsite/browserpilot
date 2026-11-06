@@ -270,7 +270,9 @@ def test_db_outage_mid_run_executes_nothing_and_follows_restart_rules(
     ]
     nav["extract_params"] = CREATE_PARAMS
     sp.custom(nav, name="s7b-n10-nav")
-    sp.use("s7b-n10-nav", LEASE_TTL_SECONDS="8", JANITOR_SECONDS="3")
+    # TTL strictly above HEARTBEAT_SECONDS (10): the parked run must NOT lapse while the DB is healthy --
+    # liveness only goes stale inside the outage, where the beat cannot renew it and the recovery beat fails it.
+    sp.use("s7b-n10-nav", LEASE_TTL_SECONDS="11", JANITOR_SECONDS="3")
     barriers.reset("s7b-n10-arm")
     task_id = _submit(operator_client, LIST_ONLY)
     barriers.wait("s7b-n10-arm")
@@ -290,8 +292,11 @@ def test_db_outage_mid_run_executes_nothing_and_follows_restart_rules(
         if not reflected:
             time.sleep(0.5)
     assert reflected, "/ready never reported the outage within 30 s"
-    # the outage spans the lease TTL: with the DB unwritable nothing may be recorded, so nothing may execute
-    while time.monotonic() - outage0 < 12.0:
+    # the outage outlives the (11 s) lease by a clear margin: the last renewal happened at most one beat
+    # before the kill, so the lease lapses inside the window -- and with the DB unwritable nothing may be
+    # recorded, so nothing may execute. After recovery the owning beat lands the FAILED verdict (the janitor
+    # skips its own runs by design).
+    while time.monotonic() - outage0 < 15.0:
         assert len(_executes(tap, task_id)) == n_exec, "an action executed while the DB could not record it"
         time.sleep(0.5)
 
@@ -489,11 +494,18 @@ def test_structured_logs_carry_identity_and_every_alert_name_fires(
     # ---- phase 1: audit_write_failed (blocked action.dispatched, the TC-13.3 idiom) ------------------
     p1 = datetime.now(UTC)
     t1 = _submit(operator_client)
-    step = owner(
-        "SELECT id::text AS i FROM task_steps WHERE task_id = %s AND action_type = 'click'"
-        " AND state = 'awaiting_approval' ORDER BY seq DESC LIMIT 1",
-        [t1],
-    )
+    # the run needs its login+navigate+fill to reach the park -- poll, never assume it is there at submit
+    step: list[dict[str, Any]] = []
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline and not step:
+        step = owner(
+            "SELECT id::text AS i FROM task_steps WHERE task_id = %s AND action_type = 'click'"
+            " AND state = 'awaiting_approval' ORDER BY seq DESC LIMIT 1",
+            [t1],
+        )
+        if not step:
+            assert _get(operator_client, t1)["status"] not in TERMINAL, _get(operator_client, t1)
+            time.sleep(0.5)
     assert step, _get(operator_client, t1)
     _install_block(owner, "bp_n16_a1", f"NEW.event_type = 'action.dispatched' AND NEW.step_id = '{step[0]['i']}'")
     try:
@@ -536,7 +548,10 @@ def test_structured_logs_carry_identity_and_every_alert_name_fires(
     # ---- phase 4: lease_lost (orchestrator killed while a dispatched execute is in flight) ----------
     p4 = datetime.now(UTC)
     sp.custom(_create_script("s7b-n16-p4", "Foxtrot Logistics", "s7b-n16-p4-arm"), name="s7b-n16-p4")
-    sp.use("s7b-n16-p4", LEASE_TTL_SECONDS="8", JANITOR_SECONDS="3")  # recreation discards instance-1 logs
+    # TTL strictly above HEARTBEAT_SECONDS (10): the approve window before the kill parks a LIVE process, and a
+    # sub-heartbeat TTL would let the owning beat fail t4 before the dispatched row exists (kill.when never fires).
+    # The actual lapse is owned by the SIGKILL + janitor(3) path, whose speed the value does not change.
+    sp.use("s7b-n16-p4", LEASE_TTL_SECONDS="11", JANITOR_SECONDS="3")  # recreation discards instance-1 logs
     barriers.reset("s7b-n16-p4-arm")
     t4 = _submit(operator_client, "Create a new customer named Foxtrot Logistics")
     barriers.wait("s7b-n16-p4-arm")
@@ -659,18 +674,29 @@ def test_metrics_fields_match_values_derived_from_the_rows(
     def one(sql: str, task_id: str) -> dict[str, Any]:
         return owner(sql, [task_id])[0]
 
+    keys = (
+        "step_count", "duration_seconds", "approval_wait_seconds", "model_calls", "input_tokens",
+        "output_tokens", "validation_rejections", "approvals_requested", "approvals_granted",
+        "approvals_rejected", "verification_result", "relogin_used",
+    )
+
     def check(task_id: str, *, expect_verified: bool) -> None:
-        row = one(
-            "SELECT metrics AS m, relogin_used, started_at, finished_at FROM tasks WHERE id = %s", task_id
-        )
-        m = row["m"]
+        # the mirror lands at the terminal transition itself (finish/fail paths) or the moment the agent
+        # loop leaves a parked approval that ended otherwise (reject/expire/cancel) -- within a poll
+        # cycle of the decision. Bound the wait; a missing mirror is the product bug, not a slow pass.
+        deadline = time.monotonic() + 15.0
+        while True:
+            row = one(
+                "SELECT metrics AS m, relogin_used, started_at, finished_at FROM tasks WHERE id = %s", task_id
+            )
+            m = row["m"]
+            if all(k in m for k in keys):
+                break
+            assert time.monotonic() < deadline, f"metrics mirror never landed for {task_id}: {m}"
+            time.sleep(0.5)
         detail = _get(operator_client, task_id)
         assert detail["metrics"] == m, "the API metrics and the tasks.metrics mirror diverged"
-        for k in (
-            "step_count", "duration_seconds", "approval_wait_seconds", "model_calls", "input_tokens",
-            "output_tokens", "validation_rejections", "approvals_requested", "approvals_granted",
-            "approvals_rejected", "verification_result", "relogin_used",
-        ):
+        for k in keys:
             assert k in m, f"metrics lacks {k}"
 
         assert m["step_count"] == int(one("SELECT count(*) AS n FROM task_steps WHERE task_id = %s", task_id)["n"])
