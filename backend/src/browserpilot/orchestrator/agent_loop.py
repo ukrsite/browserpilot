@@ -208,10 +208,18 @@ class AgentRunner:
             await asyncio.sleep(self._heartbeat)
             try:
                 async with self._engine.begin() as conn:
-                    if not await queue.heartbeat_run_lease(
+                    alive = await queue.heartbeat_run_lease(
                         conn, task_id, self._instance, ttl_seconds=self._lease_ttl
-                    ):
-                        log.warning("lease_lost")  # alert name (TC-N.16); task id is bound in context
+                    )
+                if not alive:
+                    log.warning("lease_lost")  # alert name (TC-N.16); task id is bound in context
+                    # The renewal guard fences this beat off from resurrecting a lapsed lease, and the
+                    # janitor deliberately skips tasks THIS instance runs -- so a lease that lapsed while
+                    # the process lived (a DB outage outlasting the TTL) would strand the row RUNNING with
+                    # nobody left to fail it. Apply the janitor's own verdict here: row-locked and guarded,
+                    # so a terminal move, a fresh renewal or a concurrent failer wins and this no-ops.
+                    if await recovery.fail_lapsed_lease(self._engine, task_id):
+                        return
             except Exception:
                 log.exception("run lease heartbeat failed for task %s", task_id)
 
@@ -735,6 +743,19 @@ class AgentRunner:
                 from_status="AWAITING_APPROVAL",
             )
             return False
+        if res is approvals_flow.WaitResult.STOPPED:
+            # the decision path that ended the wait is not this loop: rejected / expired (DB definers)
+            # or cancelled through the API. The row is already terminal and nobody else computes the
+            # mirror for those edges (approval_decide/approval_expire never write metrics), so land it
+            # now -- otherwise the operator reads ``metrics == {}`` until the janitor's next stale beat.
+            try:
+                async with self._engine.begin() as conn:
+                    if await tasks_repo.orch_get_status(conn, run.task_id) in approvals_flow.TERMINAL:
+                        await tasks_repo.orch_write_metrics(conn, run.task_id)
+            except Exception:
+                # NFR-8 fail-open on the mirror only: the row is terminal and truthful without it;
+                # ``_refresh_stale_metrics`` in the janitor converges a miss within one beat.
+                log.exception("terminal metrics mirror after the approval wait failed for task %s", run.task_id)
         return res is approvals_flow.WaitResult.APPROVED
 
     # ------------------------------------------------------------------ act (non-sensitive and sensitive)

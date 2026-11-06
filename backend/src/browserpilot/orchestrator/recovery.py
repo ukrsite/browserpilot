@@ -110,6 +110,16 @@ async def fail_expired_runs(engine: AsyncEngine, *, running: AbstractSet[uuid.UU
     return n
 
 
+async def fail_lapsed_lease(engine: AsyncEngine, task_id: uuid.UUID) -> bool:
+    """Apply the janitor's verdict to ONE task whose run lease has lapsed, from the process that owns the run.
+    ``fail_expired_runs`` deliberately skips tasks this instance is running, and the lease renewal is fenced
+    against resurrecting an expired lease -- so a lease that lapses while the process stays alive (a DB
+    outage outlasting the TTL is the canonical shape) would otherwise never be failed at all. The same
+    row-locked guard as the janitor's path makes this safe everywhere: a terminal move, a cancel, a live
+    lease (even under a stolen owner -- the fence's job) or a concurrent failer wins, and this no-ops."""
+    return await _fail_one(engine, task_id, trigger="heartbeat")
+
+
 async def startup_recovery(engine: AsyncEngine, *, running: AbstractSet[uuid.UUID] = frozenset()) -> int:
     """At startup, fail tasks whose lease is ALREADY expired immediately (PRD v0.6 NFR-9, TC-12.1) and
     record one ``system.startup_recovery`` event on the system chain. Nothing else is reclaimed."""
