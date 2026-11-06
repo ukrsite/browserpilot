@@ -108,8 +108,8 @@ def _approve(client: httpx.Client, appr: dict[str, Any]) -> httpx.Response:
     return _decide(client, appr, "approve")
 
 
-def _custom(sp, name: str, steps: list[dict[str, Any]]) -> None:
-    sp.custom({"name": name, "extract_params": PARAMS_CUSTOMER, "steps": steps, "faults": []}, name=name)
+def _custom(sp, name: str, steps: list[dict[str, Any]], params: dict[str, Any] | None = None) -> None:
+    sp.custom({"name": name, "extract_params": params or PARAMS_CUSTOMER, "steps": steps, "faults": []}, name=name)
 
 
 def _kinds(sqlx: Any, task_id: str) -> list[tuple[str, str, Any]]:
@@ -127,6 +127,23 @@ def _dispatched(sqlx: Any, task_id: str) -> int:
         sqlx("owner")(
             "SELECT count(*) AS n FROM audit_events WHERE task_id = %s AND event_type = 'action.dispatched'",
             [task_id],
+        )[0]["n"]
+    )
+
+
+def _dispatched_with_approval(sqlx: Any, task_id: str, approval_id: str | None = None) -> int:
+    """Dispatch events tied to an approval (approvals.py stamps ``approval_id`` into every dispatch it fences).
+    With ``approval_id=None``: all approval-linked dispatches. This is the honest measure of "this approval
+    unlocked nothing" -- the non-sensitive steps around it legitimately dispatch on their own."""
+    where = "AND event_type = 'action.dispatched' AND (payload->>'approval_id') IS NOT NULL"
+    params: list[Any] = [task_id]
+    if approval_id is not None:
+        where += " AND payload->>'approval_id' = %s"
+        params.append(approval_id)
+    return int(
+        sqlx("owner")(
+            f"SELECT count(*) AS n FROM audit_events WHERE task_id = %s {where}",  # noqa: S608 (fixed SQL)
+            params,
         )[0]["n"]
     )
 
@@ -221,20 +238,21 @@ def test_agent_requested_approval_executes_nothing(operator_client: httpx.Client
     appr = _awaiting(operator_client, task_id)  # the FIRST approval is the agent-requested one
     kinds = _kinds(sqlx, task_id)
     assert kinds == [("agent_requested", "pending", None)], kinds
-    assert _dispatched(sqlx, task_id) == 0
+    assert _dispatched_with_approval(sqlx, task_id) == 0, "a parked request_approval step dispatches nothing"
     assert mock_api.counts() == before
 
     assert _approve(operator_client, appr).status_code == 200
     appr2 = _awaiting(operator_client, task_id)  # ... and the submit still parks for its OWN approval
     assert [k for k, _, _ in _kinds(sqlx, task_id)] == ["agent_requested", "sensitive_action"]
     assert appr2["id"] != appr["id"]
-    assert _dispatched(sqlx, task_id) == 0, "granting the ra must not dispatch the submit"
+    assert _dispatched_with_approval(sqlx, task_id) == 0, "granting the ra must not dispatch the submit"
     assert mock_api.counts() == before
 
     assert _approve(operator_client, appr2).status_code == 200
     assert _run_to_terminal(operator_client, task_id)["status"] == "SUCCEEDED"
     assert mock_api.counts()["customers"] == before["customers"] + 1
-    assert _dispatched(sqlx, task_id) == 1, "the only dispatched action is the approved submit"
+    assert _dispatched_with_approval(sqlx, task_id, appr2["id"]) == 1, "the approved submit dispatched exactly once"
+    assert _dispatched_with_approval(sqlx, task_id) == 1, "that is the ONLY approval-linked dispatch in the run"
     ra_consumed, sens_consumed = [c for _, _, c in _kinds(sqlx, task_id)]
     assert ra_consumed is None, "an agent_requested approval is never marked consumed"
     assert sens_consumed is not None
@@ -246,19 +264,23 @@ def test_agent_requested_approval_executes_nothing(operator_client: httpx.Client
 @pytest.mark.tc("TC-6.6")
 def test_agent_requested_approvals_capped_and_reject_terminates(operator_client: httpx.Client, sqlx, sp, mock_api) -> None:
     """The cap is 3 agent-requested approvals per run; a rejected one ends the run with APPROVAL_REJECTED."""
-    # (a) four asks: three approvals, the fourth proposal invalid, the run still finishes
+    # (a) four asks: three approvals, the fourth proposal invalid (QA TC-6.6 says exactly that and promises
+    # no more). The script's FINISH lands straight after that invalid step, where finish is itself refused
+    # (``finish_not_allowed`` -- the rule TC-SI.12 and test_agent_loop_finish pin), so the exhausted script
+    # ends the run FAILED/PLAN_EXHAUSTED: the run never touches the app, which is the point of the half.
     _custom(sp, "tc66_cap", [RA, RA, RA, RA, FINISH])
     task_id = _submit(operator_client, NEW_CUSTOMER)
     before = mock_api.counts()
     for _ in range(3):
         assert _approve(operator_client, _awaiting(operator_client, task_id)).status_code == 200
     t = _run_to_terminal(operator_client, task_id)
-    assert t["status"] == "SUCCEEDED", t
+    assert t["status"] == "FAILED" and t["failure_reason"] == "PLAN_EXHAUSTED", t
     rows = sqlx("owner")(
         "SELECT seq, action_type, validation_result FROM task_steps WHERE task_id = %s ORDER BY seq",
         [task_id],
     )
     assert rows[3]["action_type"] == "request_approval" and rows[3]["validation_result"] == "invalid", rows
+    assert rows[4]["action_type"] == "finish" and rows[4]["validation_result"] == "invalid", rows
     assert int(
         sqlx("owner")(
             "SELECT count(*) AS n FROM approvals WHERE task_id = %s AND kind = 'agent_requested'", [task_id]
@@ -274,7 +296,9 @@ def test_agent_requested_approvals_capped_and_reject_terminates(operator_client:
     assert _decide(operator_client, appr, "reject", reason="not now").status_code == 200
     t2 = _run_to_terminal(operator_client, task_id2)
     assert t2["status"] == "FAILED" and t2["failure_reason"] == "APPROVAL_REJECTED", t2
-    assert mock_api.counts() == before and _dispatched(sqlx, task_id2) == 0
+    assert mock_api.counts() == before and _dispatched_with_approval(sqlx, task_id2) == 0, (
+        "a rejected ask ends the run -- it dispatches neither itself nor anything after it"
+    )
 
 
 # ------------------------------------------------------------------------ TC-6.28 (stack) decided-forever
@@ -377,13 +401,30 @@ def test_scheduler_waits_while_first_task_awaits_approval(operator_client: httpx
             "SELECT count(*) AS n FROM model_calls WHERE task_id = %s AND purpose = 'next_action'", [b]
         )[0]["n"]
     ) == 0
+    # The queued replay is cancelled while it waits rather than let to run: a second task on THIS profile
+    # would replay the same script and FR-64 policy-rejects a customer create whose find_customer lookup
+    # matches the record the head is about to make -- b could never park, and its never-started state is
+    # exactly what the queue promise is about. The drain proof below runs a fresh-named customer the
+    # head's record cannot collide with.
+    r = operator_client.post(f"/api/tasks/{b}/cancel", json={}, headers=_csrf(operator_client))
+    assert r.status_code in (200, 409), r.text
+    assert _get(operator_client, b)["status"] == "CANCELLED"
 
     assert _approve(operator_client, appr).status_code == 200
     assert _run_to_terminal(operator_client, a)["status"] == "SUCCEEDED"
-    # the queue frees: the second head now runs (and parks for its own approval)
-    _awaiting(operator_client, b, timeout=240)
-    assert _approve(operator_client, _pending_approval(operator_client, b)).status_code == 200
-    assert _run_to_terminal(operator_client, b, timeout=300)["status"] == "SUCCEEDED"
+    # the queue frees: a fresh head runs and parks for its own approval. The script switches only now --
+    # switching while a is parked or running would force-recreate the orchestrator, whose startup
+    # recovery fails RUNNING/AWAITING_APPROVAL tasks outright (startup_recovery._CUTOFF_STATUSES).
+    _custom(
+        sp,
+        "tc159_drain",
+        LOGIN_STEPS + [NAV, {**FILL, "emit": {**FILL["emit"], "text": "Gamma Plumbing"}}, SUBMIT, FINISH],
+        params={**PARAMS_CUSTOMER, "customer": {"name": "Gamma Plumbing"}},
+    )
+    c = _submit(operator_client, "Create a new customer named Gamma Plumbing")
+    _awaiting(operator_client, c, timeout=240)
+    assert _approve(operator_client, _pending_approval(operator_client, c)).status_code == 200
+    assert _run_to_terminal(operator_client, c, timeout=300)["status"] == "SUCCEEDED"
 
 
 @pytest.mark.tc("TC-15.10")
