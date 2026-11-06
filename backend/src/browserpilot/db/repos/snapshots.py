@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -74,11 +75,25 @@ async def get(conn: AsyncConnection, snapshot_id: uuid.UUID) -> dict[str, Any] |
     return dict(row) if row is not None else None
 
 
-async def purge_expired(conn: AsyncConnection, *, retention_days: int) -> dict[str, Any]:
+async def purge_expired(
+    conn: AsyncConnection, *, retention_days: int, boundary: datetime | None = None
+) -> dict[str, Any]:
     """Delete expired snapshots and null redacted payloads of model calls older than ``retention_days``.
 
-    Returns the counters written into the ``snapshot.purged`` audit event.
+    Returns the counters written into the ``snapshot.purged`` audit event. ``boundary`` is the 03:00 UTC
+    daily boundary this run services; it rides in the payload so the per-day gate (recovery.retention_tick)
+    can key on the TRAIL itself without touching the chain-hashed ``created_at``. ``None`` derives it from
+    the database clock.
     """
+    if boundary is None:
+        boundary = (
+            await conn.execute(
+                sa.text(
+                    "SELECT (CASE WHEN now() >= b THEN b ELSE b - interval '1 day' END)"
+                    " FROM (SELECT date_trunc('day', now()) + interval '3 hours' AS b) s"
+                )
+            )
+        ).scalar_one()
     cutoff = (await conn.execute(sa.text("SELECT now() - make_interval(days => :d)"), {"d": retention_days})).scalar_one()
     deleted = len(
         (await conn.execute(sa.delete(Snapshot).where(Snapshot.expires_at < sa.func.now()).returning(Snapshot.id)))
@@ -98,6 +113,7 @@ async def purge_expired(conn: AsyncConnection, *, retention_days: int) -> dict[s
         event_type="snapshot.purged",
         payload={
             "cutoff": cutoff.isoformat(),
+            "boundary": boundary.astimezone(UTC).isoformat(),
             "snapshots_deleted": deleted,
             "model_payloads_nulled": nulled,
         },

@@ -269,14 +269,21 @@ def _last_0300_utc(now: datetime) -> datetime:
     return boundary
 
 
-async def _purged_after(engine: AsyncEngine, boundary: datetime) -> bool:
-    """True when a ``snapshot.purged`` audit event exists at or after ``boundary`` (retention is idempotent
-    per day through the audit trail itself, so a restarted instance never double-runs it for a day)."""
+async def _purged_for_boundary(engine: AsyncEngine, boundary: datetime) -> bool:
+    """True when a ``snapshot.purged`` event already serviced this daily boundary (retention is idempotent
+    per day through the audit trail itself, so a restarted instance never double-runs it for a day). The
+    gate keys on the boundary recorded in the event PAYLOAD, not the row's ``created_at``: that column is
+    chain-hashed and written by the DB clock, so it cannot move with a seam that advances the reference
+    clock without touching the trail. Comparing isoformat strings keeps the JSONB predicate index-free and
+    exact -- both sides are rendered from a tz-aware 03:00 UTC datetime."""
     async with engine.connect() as conn:
         row = (
             await conn.execute(
-                sa.select(AuditEvent.created_at)
-                .where(AuditEvent.event_type == "snapshot.purged", AuditEvent.created_at >= boundary)
+                sa.select(AuditEvent.id)
+                .where(
+                    AuditEvent.event_type == "snapshot.purged",
+                    AuditEvent.payload["boundary"].astext == boundary.astimezone(UTC).isoformat(),
+                )
                 .limit(1)
             )
         ).first()
@@ -286,13 +293,18 @@ async def _purged_after(engine: AsyncEngine, boundary: datetime) -> bool:
 async def retention_tick(engine: AsyncEngine, *, retention_days: int, now: datetime | None = None) -> bool:
     """Run the retention purge if the latest 03:00 UTC boundary has no ``snapshot.purged`` event yet
     (covers the daily beat and the at-startup-if-missed rule). True when a purge ran. The purge and its
-    audit live in the same transaction (TC-D.21); a failure keeps the data and raises to the loop."""
-    boundary = _last_0300_utc(now or datetime.now(UTC))
-    if await _purged_after(engine, boundary):
+    audit live in the same transaction (TC-D.21); a failure keeps the data and raises to the loop.
+    ``now`` is the boundary reference (defaults to the DB clock); the purge cutoff itself always runs
+    against the database's ``now()`` — fixtures age the data, never the reference."""
+    if now is None:
+        async with engine.connect() as conn:
+            now = (await conn.execute(sa.text("SELECT now()"))).scalar_one()
+    boundary = _last_0300_utc(now)
+    if await _purged_for_boundary(engine, boundary):
         return False
     try:
         async with engine.begin() as conn:
-            await snapshots_repo.purge_expired(conn, retention_days=retention_days)
+            await snapshots_repo.purge_expired(conn, retention_days=retention_days, boundary=boundary)
     except Exception:
         log.exception("retention_run_failed")
         raise

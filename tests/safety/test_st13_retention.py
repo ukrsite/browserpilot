@@ -3,9 +3,9 @@
 
 The retention job deletes expired browser snapshots and blanks the redacted model-call payload columns older
 than BP_ORCH_SNAPSHOT_RETENTION_DAYS -- content only. It fires inside the 03:00 UTC window, once per day, and
-the gate is the audit trail itself (a ``snapshot.purged`` event with ``created_at`` at or after the current
-boundary), never a process-local flag; at startup it beats once if that window was missed (a fresh stack shows
-a zero-count purge before any test ages anything).
+the gate is the audit trail itself (a ``snapshot.purged`` event whose payload records the boundary being
+serviced -- never the row's chain-hashed ``created_at``, and never a process-local flag); at startup it beats
+once if that window was missed (a fresh stack shows a zero-count purge before any test ages anything).
 
 * TC-S.13 (this file): after the sweep the task's snapshots are gone, its steps keep ``snapshot_sha256`` with
   the id link cleared (FK ON DELETE SET NULL), model_calls keep their rows with NULL payloads and
