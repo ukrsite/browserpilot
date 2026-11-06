@@ -111,6 +111,12 @@ services:
       BP_ORCH_PROFILE_HOST_ALLOWLIST: ${BP_ORCH_PROFILE_HOST_ALLOWLIST:-mock-app,localhost}
       BP_ORCH_POLL_SECONDS: ${BP_ORCH_POLL_SECONDS:-1.0}
       BP_ORCH_HEARTBEAT_SECONDS: ${BP_ORCH_HEARTBEAT_SECONDS:-10}
+      # S7b loop cadence + retention/spool/overdue knobs (defaults match the settings class; env wins for demos)
+      BP_ORCH_SWEEPER_SECONDS: ${BP_ORCH_SWEEPER_SECONDS:-5}
+      BP_ORCH_JANITOR_SECONDS: ${BP_ORCH_JANITOR_SECONDS:-30}
+      BP_ORCH_KEEPALIVE_SECONDS: ${BP_ORCH_KEEPALIVE_SECONDS:-60}
+      BP_ORCH_SNAPSHOT_RETENTION_DAYS: ${BP_ORCH_SNAPSHOT_RETENTION_DAYS:-30}
+      BP_ORCH_VERIFY_OVERDUE_SECONDS: ${BP_ORCH_VERIFY_OVERDUE_SECONDS:-120}
 
   browser-worker:
     build: { context: ., dockerfile: backend/Dockerfile.worker }

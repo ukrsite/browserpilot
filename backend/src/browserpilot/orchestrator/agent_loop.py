@@ -61,8 +61,9 @@ from browserpilot.domain.validation import (
     redact_action_for_storage,
     validate_action,
 )
+from browserpilot.observability.redaction import id_scope
 from browserpilot.orchestrator import approvals as approvals_flow
-from browserpilot.orchestrator import redaction_sink
+from browserpilot.orchestrator import recovery, redaction_sink
 from browserpilot.orchestrator.find_customer import run_find_customer
 from browserpilot.orchestrator.llm.context_builder import ContextBuilder
 from browserpilot.orchestrator.llm.gateway import GatewayCall, LLMGateway
@@ -103,7 +104,9 @@ class RunState:
     find_result: FindCustomerResult | None = None
     records: list[TaskRecordRef] = field(default_factory=list)
     last_error_class: str | None = None
+    find_transport_fails: int = 0
     remaining_ms: int | None = None
+    relogin_used: bool = False  # S7b 6.4: one orchestrator-owned re-login per task (TC-10.9)
 
     def plan_state_for_model(self) -> dict[str, Any]:
         return {
@@ -138,6 +141,7 @@ class AgentRunner:
         heartbeat_s: float = queue.HEARTBEAT_SECONDS,
         keepalive_s: float = 60.0,
         lease_ttl_s: int = queue.LEASE_TTL_SECONDS,
+        spool_dir: str = "/var/lib/browserpilot/audit_spool",
     ) -> None:
         self._engine = engine
         self._worker = worker
@@ -150,49 +154,54 @@ class AgentRunner:
         self._heartbeat = heartbeat_s
         self._keepalive = keepalive_s
         self._lease_ttl = lease_ttl_s
+        self._spool_dir = spool_dir
 
     # ------------------------------------------------------------------ entry point
 
     async def run_task(self, task_id: uuid.UUID) -> None:
-        beat = asyncio.create_task(self._beat(task_id))
-        with redaction_sink.collect():
-            try:
-                run = await self._load(task_id)
-                if run is None:
-                    return
-                ctx = await self._worker.create_context(task_id, run.profile.id)
-                redaction_sink.absorb_worker(ctx.redactions)
-                await self._initial_snapshot(run)
-                await self._loop(run)
-            except asyncio.CancelledError:
-                raise
-            except WorkerError as exc:
-                log.warning("worker failure for task %s: %s", task_id, exc)
-                await self.fail_current(
-                    task_id,
-                    FailureReason.WORKER_INTERRUPTED,
-                    "The browser worker became unavailable.",
-                    review="worker became unavailable",
-                )
-            except Exception:
-                log.exception("run_task crashed for task %s", task_id)
-                await self.fail_current(
-                    task_id,
-                    FailureReason.INFRASTRUCTURE_UNAVAILABLE,
-                    "The orchestrator hit an internal error.",
-                )
-            finally:
-                beat.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await beat
+        # every line this run emits carries the task identity (TC-N.16); ``correlation_id`` is the
+        # task id and travels to the worker as ``X-Correlation-Id`` (worker_client).
+        with id_scope(task_id=str(task_id), correlation_id=str(task_id)):
+            beat = asyncio.create_task(self._beat(task_id))
+            with redaction_sink.collect():
                 try:
-                    await self._worker.delete_context(task_id)
+                    run = await self._load(task_id)
+                    if run is None:
+                        return
+                    ctx = await self._worker.create_context(task_id, run.profile.id)
+                    redaction_sink.absorb_worker(ctx.redactions)
+                    if not await self._initial_snapshot(run):
+                        return
+                    await self._loop(run)
+                except asyncio.CancelledError:
+                    raise
                 except WorkerError as exc:
-                    log.warning("context delete failed for task %s: %s", task_id, exc)
-                # any redaction the per-step transactions did not already audit reaches the chain here
-                with contextlib.suppress(Exception):
-                    async with self._engine.begin() as conn:
-                        await redaction_sink.flush(conn, task_id=task_id)
+                    log.warning("worker failure for task %s: %s", task_id, exc)
+                    await self.fail_current(
+                        task_id,
+                        FailureReason.WORKER_INTERRUPTED,
+                        "The browser worker became unavailable.",
+                        review="worker became unavailable",
+                    )
+                except Exception:
+                    log.exception("run_task crashed for task %s", task_id)
+                    await self.fail_current(
+                        task_id,
+                        FailureReason.INFRASTRUCTURE_UNAVAILABLE,
+                        "The orchestrator hit an internal error.",
+                    )
+                finally:
+                    beat.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await beat
+                    try:
+                        await self._worker.delete_context(task_id)
+                    except WorkerError as exc:
+                        log.warning("context delete failed for task %s: %s", task_id, exc)
+                    # any redaction the per-step transactions did not already audit reaches the chain here
+                    with contextlib.suppress(Exception):
+                        async with self._engine.begin() as conn:
+                            await redaction_sink.flush(conn, task_id=task_id)
 
     async def _beat(self, task_id: uuid.UUID) -> None:
         while True:
@@ -202,7 +211,7 @@ class AgentRunner:
                     if not await queue.heartbeat_run_lease(
                         conn, task_id, self._instance, ttl_seconds=self._lease_ttl
                     ):
-                        log.warning("run lease lost for task %s", task_id)
+                        log.warning("lease_lost")  # alert name (TC-N.16); task id is bound in context
             except Exception:
                 log.exception("run lease heartbeat failed for task %s", task_id)
 
@@ -236,8 +245,12 @@ class AgentRunner:
             allowlist=Allowlist.build(profile.origin, profile.allowed_path_prefixes),
         )
 
-    async def _initial_snapshot(self, run: RunState) -> None:
-        """A fresh context must start on the login page; if the worker hands back a blank page, navigate there."""
+    async def _initial_snapshot(self, run: RunState) -> bool:
+        """A fresh context must start on the login page; if the worker hands back a blank page, navigate there.
+
+        True: the loop may proceed; False: the run was terminalized here (a detector verdict on the page
+        the system itself opened -- the worker has locked the context, so the loop must not walk into it).
+        """
         snap = _sink_snapshot(await self._worker.snapshot(run.task_id))
         if not run.allowlist.path_allowed(snap.page.path):
             step_id = uuid.uuid4()  # a system navigation, not a model step: no task_steps row
@@ -257,9 +270,26 @@ class AgentRunner:
                 ),
             )
             redaction_sink.absorb_worker(result.redactions)
+            if result.intervention is not None:
+                # The detector fired on the page the SYSTEM opened (TC-10.5 at the wall before the first
+                # model action): terminal here, same verdict as mid-run detections -- the worker has locked
+                # the context (SI-9), so letting the loop run would only stack "locked" failures toward
+                # CONSECUTIVE and mask the challenge.
+                kind = result.intervention.kind
+                log.warning("intervention_required", extra={"kind": kind})
+                code = (
+                    FailureReason.LOGIN_FAILED
+                    if kind == "login_failed"
+                    else FailureReason.HUMAN_INTERVENTION_REQUIRED
+                )
+                await self._fail_running(
+                    run.task_id, code, f"Human intervention required ({kind})."
+                )
+                return False
             snap = _sink_snapshot(result.snapshot or await self._worker.snapshot(run.task_id))
         run.snapshot = snap
         await self._persist_snapshot(run.task_id, snap)
+        return True
 
     # ------------------------------------------------------------------ the loop
 
@@ -283,6 +313,17 @@ class AgentRunner:
                         await tasks_repo.orch_update(
                             conn, task_id, consecutive_failures=Task.consecutive_failures + 1
                         )
+                    if (run.last_error_class or "").startswith("worker_"):
+                        # an unreachable lookup RPC is bounded on its own: three strikes end the run
+                        # INFRASTRUCTURE_UNAVAILABLE rather than grinding into the consecutive cap (TC-3.5c)
+                        run.find_transport_fails += 1
+                        if run.find_transport_fails >= 3:
+                            await self._fail_running(
+                                task_id,
+                                FailureReason.INFRASTRUCTURE_UNAVAILABLE,
+                                "The browser worker could not be reached.",
+                            )
+                            return
                     await asyncio.sleep(self._poll)
                     continue
                 run.find_result = FindCustomerResult(
@@ -297,15 +338,16 @@ class AgentRunner:
                     return
                 continue  # invalid step recorded; the next iteration feeds the errors back
 
-            if isinstance(proposal.action, Finish):
-                await self._finish(run, proposal)
-                return
-            if isinstance(proposal.action, RequestApproval):
-                if not await self._agent_approval(run, proposal):
+            with id_scope(step_id=str(proposal.step_id)):  # every line for this step carries it (N.16)
+                if isinstance(proposal.action, Finish):
+                    await self._finish(run, proposal)
                     return
-                continue
-            if not await self._act(run, proposal):
-                return
+                if isinstance(proposal.action, RequestApproval):
+                    if not await self._agent_approval(run, proposal):
+                        return
+                    continue
+                if not await self._act(run, proposal):
+                    return
 
     async def _reload(self, task_id: uuid.UUID) -> Mapping[str, Any] | None:
         async with self._engine.connect() as conn:
@@ -363,6 +405,14 @@ class AgentRunner:
             validation_errors=run.last_errors,
         )
         call = await self._gateway.propose_action(ctx)
+
+        if await self._stopped_after_proposal(task_id):
+            # the answer landed AFTER the task turned terminal (cancel during the call, or a lost lease the
+            # janitor already failed): it is DISCARDED -- one model_calls row, no step, nothing executes (TC-P.29).
+            async with self._engine.begin() as conn:
+                await self._model_call(conn, task_id, None, "discarded", call)
+                await redaction_sink.flush(conn, task_id=task_id)
+            return None
 
         if call.error is not None:
             async with self._engine.begin() as conn:
@@ -576,37 +626,50 @@ class AgentRunner:
         action = p.action
         assert isinstance(action, Finish)  # noqa: S101
         completed = action.outcome == "completed"
-        async with self._engine.begin() as conn:
-            if not await queue.fence_dispatch(
-                conn, run.task_id, self._instance, ttl_seconds=self._lease_ttl
-            ):
-                return
-            await steps_repo.set_state(conn, p.step_id, "succeeded", expect=("proposed",))
-            if completed:
-                # RUNNING -> VERIFYING with finish_outcome='completed' in the SAME UPDATE
-                ok = await tasks_repo.orch_finish_completed(
-                    conn, run.task_id, action.summary[:1000]
-                )
-                to, reason = "VERIFYING", None
-            else:
-                ok = await tasks_repo.orch_update(
+        try:
+            async with self._engine.begin() as conn:
+                if not await queue.fence_dispatch(
+                    conn, run.task_id, self._instance, ttl_seconds=self._lease_ttl
+                ):
+                    return
+                await steps_repo.set_state(conn, p.step_id, "succeeded", expect=("proposed",))
+                if completed:
+                    # RUNNING -> VERIFYING with finish_outcome='completed' in the SAME UPDATE
+                    ok = await tasks_repo.orch_finish_completed(
+                        conn, run.task_id, action.summary[:1000]
+                    )
+                    to, reason = "VERIFYING", None
+                else:
+                    ok = await tasks_repo.orch_update(
+                        conn,
+                        run.task_id,
+                        expect_status="RUNNING",
+                        status="FAILED",
+                        failure_reason=FailureReason.AGENT_CANNOT_COMPLETE.value,
+                        failure_detail=action.summary[:1000],
+                        finish_outcome="cannot_complete",
+                    )
+                    to, reason = "FAILED", FailureReason.AGENT_CANNOT_COMPLETE.value
+                if not ok:
+                    return
+                await audit.append(
                     conn,
-                    run.task_id,
-                    expect_status="RUNNING",
-                    status="FAILED",
-                    failure_reason=FailureReason.AGENT_CANNOT_COMPLETE.value,
-                    failure_detail=action.summary[:1000],
-                    finish_outcome="cannot_complete",
+                    task_id=run.task_id,
+                    actor="system",
+                    event_type="task.state_changed",
+                    payload={"from": "RUNNING", "to": to, "reason_code": reason, "trigger": "finish"},
                 )
-                to, reason = "FAILED", FailureReason.AGENT_CANNOT_COMPLETE.value
-            if not ok:
-                return
-            await audit.append(
-                conn,
-                task_id=run.task_id,
-                actor="system",
-                event_type="task.state_changed",
-                payload={"from": "RUNNING", "to": to, "reason_code": reason, "trigger": "finish"},
+                await tasks_repo.orch_write_metrics(conn, run.task_id)
+        except Exception:
+            # TC-F.4: an audit failure inside the finish transaction rolls the whole transition back
+            # (never VERIFYING, never an unrecorded cannot_complete); the task must end
+            # FAILED/AUDIT_WRITE_FAILED through the fail-close path, not the generic INFRA one.
+            log.exception("finish transition could not be audited for task %s", run.task_id)
+            await self.fail_close(
+                run.task_id,
+                FailureReason.AUDIT_WRITE_FAILED,
+                "The finish transition could not be recorded.",
+                review="task finished but the transition audit failed",
             )
 
     async def _agent_approval(self, run: RunState, p: Proposal) -> bool:
@@ -651,13 +714,23 @@ class AgentRunner:
                 poll_s=self._poll,
                 keepalive_s=self._keepalive,
             )
-        except WorkerError:
+        except WorkerContextLost:
             await self._fail_running(
                 run.task_id,
                 FailureReason.WORKER_INTERRUPTED,
                 "The browser context was lost while awaiting approval.",
                 from_status="AWAITING_APPROVAL",
                 review="context lost while awaiting approval",
+            )
+            return False
+        except WorkerError:
+            # keep-alive transport failure after the bounded retries in wait_for_decision (TC-F.3,
+            # architecture 5.2): the context is not lost, so this is INFRASTRUCTURE_UNAVAILABLE without review.
+            await self._fail_running(
+                run.task_id,
+                FailureReason.INFRASTRUCTURE_UNAVAILABLE,
+                "The browser worker stopped answering while the task awaited approval.",
+                from_status="AWAITING_APPROVAL",
             )
             return False
         return res is approvals_flow.WaitResult.APPROVED
@@ -717,7 +790,7 @@ class AgentRunner:
                 lease_ttl_s=self._lease_ttl,
             )
         except Exception:
-            log.exception("pre-execution audit failed for task %s", task_id)
+            log.exception("audit_write_failed", extra={"detail": "pre-execution audit"})
             await self._fail_running(
                 task_id,
                 FailureReason.AUDIT_WRITE_FAILED,
@@ -741,11 +814,7 @@ class AgentRunner:
             if sensitive:  # unknown outcome: never retried
                 await self._unknown_outcome(run, p, "timeout" if exc.timeout else "transport error")
                 return False
-            await self._record_failed_step(
-                run, p, f"worker unreachable ({exc})", state="outcome_unknown"
-            )
-            run.snapshot = None
-            return True
+            return await self._retry_nonsensitive(run, p, exc, dispatched_at)
         except WorkerContextLost:
             await self._fail_running(
                 task_id,
@@ -757,7 +826,48 @@ class AgentRunner:
 
         return await self._record_result(run, p, result, dispatched_at, sensitive)
 
+    async def _retry_nonsensitive(
+        self, run: RunState, p: Proposal, exc: WorkerTransportError, dispatched_at: datetime
+    ) -> bool:
+        """Non-sensitive calls get bounded retries 1 s apart (plan S7b: 3 retries then
+        INFRASTRUCTURE_UNAVAILABLE); a context loss mid-retry is WORKER_INTERRUPTED as always."""
+        for attempt in (2, 3, 4):
+            await asyncio.sleep(1.0)
+            log.warning(
+                "retrying non-sensitive execute for task %s (attempt %d)", run.task_id, attempt
+            )
+            try:
+                result = await self._worker.execute(
+                    run.task_id,
+                    ExecuteRequest(step_id=str(p.step_id), action=p.action),  # type: ignore[arg-type]
+                )
+                redaction_sink.absorb_worker(result.redactions)
+                if result.snapshot is not None:
+                    _sink_snapshot(result.snapshot)
+            except WorkerContextLost:
+                await self._fail_running(
+                    run.task_id,
+                    FailureReason.WORKER_INTERRUPTED,
+                    "The browser context was lost.",
+                    review="context lost during execution",
+                )
+                return False
+            except WorkerTransportError as retry_exc:
+                exc = retry_exc
+                continue
+            return await self._record_result(run, p, result, dispatched_at, sensitive=False)
+        await self._record_failed_step(
+            run, p, f"worker unreachable after 3 attempts ({exc})", state="failed"
+        )
+        await self._fail_running(
+            run.task_id,
+            FailureReason.INFRASTRUCTURE_UNAVAILABLE,
+            "The browser worker was unreachable while executing a browser action.",
+        )
+        return False
+
     async def _unknown_outcome(self, run: RunState, p: Proposal, why: str) -> None:
+        log.warning("outcome_unknown", extra={"detail": why})
         async with self._engine.begin() as conn:
             await steps_repo.set_state(conn, p.step_id, "outcome_unknown", expect=("dispatched",))
         await self._fail_running(
@@ -813,62 +923,27 @@ class AgentRunner:
             else None
         )
         stored = result.model_dump(mode="json", exclude={"snapshot"}, exclude_none=True)
+        effect = result.record_effect if ok else None
         try:
-            async with self._engine.begin() as conn:
-                snap_id = await snapshots_repo.store(conn, task_id, result.snapshot) if result.snapshot else None
-                await steps_repo.set_result(
-                    conn,
-                    p.step_id,
-                    state="succeeded" if ok else "failed",
-                    execution_result=stored,
-                    snapshot_id=snap_id,
-                    snapshot_sha256=snap_sha,
-                )
-                effect = result.record_effect if ok else None
-                if effect is not None:
-                    await task_records_repo.insert_record(
-                        conn,
-                        task_id=task_id,
-                        step_id=p.step_id,
-                        kind=effect.kind,
-                        record_id=effect.id,
-                        dispatched_at=dispatched_at,
-                    )
-                    await tasks_repo.orch_append_created_record(
-                        conn,
-                        task_id,
-                        {"kind": effect.kind, "id": effect.id, "step_id": str(p.step_id)},
-                    )
-                await tasks_repo.orch_update(
-                    conn,
-                    task_id,
-                    consecutive_failures=0 if ok else Task.consecutive_failures + 1,
-                )
-                await audit.append(
-                    conn,
-                    task_id=task_id,
-                    step_id=p.step_id,
-                    actor="worker",
-                    event_type="action.executed",
-                    payload={
-                        "status": result.status,
-                        "error_class": result.error_class,
-                        "observed_url_path": result.observed_url_path,
-                        "record_effect": effect.model_dump() if effect else None,
-                        "redactions": sum(r.count for r in result.redactions),
-                    },
-                )
-                await redaction_sink.flush(conn, task_id=task_id, step_id=p.step_id)
+            await self._record_result_tx(task_id, p, result, stored, snap_sha, ok, effect, dispatched_at)
         except Exception:
             log.exception("result transaction failed for task %s", task_id)
-            await self._fail_running(
-                task_id,
-                FailureReason.AUDIT_WRITE_FAILED,
-                "The result of an executed action could not be recorded.",
-                review="action executed but its result could not be recorded",
-            )
-            return False
-
+            recovered = False
+            for _attempt in range(3):  # 3 retries, 1 s apart, then the fallback (TC-13.10, architecture 678)
+                await asyncio.sleep(1.0)
+                try:
+                    await self._record_result_tx(
+                        task_id, p, result, stored, snap_sha, ok, effect, dispatched_at
+                    )
+                    recovered = True
+                    break
+                except Exception:
+                    log.warning("result transaction retry %d failed for task %s", _attempt + 1, task_id)
+            if not recovered:
+                await self._record_result_fallback(
+                    task_id, p, result, stored, snap_sha, ok, effect, dispatched_at
+                )
+                return False
         if ok and result.record_effect is not None:
             run.records.append(
                 TaskRecordRef(kind=result.record_effect.kind, id=result.record_effect.id)
@@ -900,6 +975,7 @@ class AgentRunner:
 
         # terminal outcomes the worker can report
         if result.intervention is not None:
+            log.warning("intervention_required", extra={"kind": result.intervention.kind})
             code = (
                 FailureReason.LOGIN_FAILED
                 if result.intervention.kind == "login_failed"
@@ -910,6 +986,9 @@ class AgentRunner:
             )
             return False
         if result.payload_mismatch is not None or result.error_class == "payload_mismatch":
+            # both alert names: the mismatch is recorded in the chain as a safety violation too
+            log.warning("payload_mismatch")
+            log.warning("safety_violation", extra={"kind": "approval_payload_mismatch"})
             async with self._engine.begin() as conn:
                 await audit.append(
                     conn,
@@ -942,7 +1021,294 @@ class AgentRunner:
                 task_id, FailureReason.MOCK_APP_ERROR, "The application rejected the submission."
             )
             return False
+        if (
+            ok
+            and run.authenticated
+            and result.snapshot is not None
+            and result.snapshot.page.path == run.profile.login_path
+        ):
+            # The worker's one silent pass (6.4, TC-10.13): a mid-run step observed the login page
+            # because the session expired. The orchestrator owns the re-login and its budget.
+            return await self._handle_session_landing(run, p, sensitive)
         return True
+
+    async def _handle_session_landing(self, run: RunState, p: Proposal, sensitive: bool) -> bool:
+        """Session expired mid-run (architecture 6.4): re-login once and replay the step exactly once.
+
+        Never a silent replay of an *approved* payload against a fresh session (TC-10.12: the
+        approval belonged to the expired session's form), the budget is one re-login per task
+        (TC-10.9, mirrored in ``tasks.relogin_used``), and the re-run is what makes the task
+        complete rather than merely survive (TC-10.3)."""
+        task_id = run.task_id
+        if sensitive:
+            log.warning("payload_mismatch")
+            log.warning("safety_violation", extra={"kind": "approval_payload_mismatch"})
+            async with self._engine.begin() as conn:
+                await audit.append(
+                    conn,
+                    task_id=task_id,
+                    step_id=p.step_id,
+                    actor="system",
+                    event_type="approval.payload_mismatch",
+                    payload={"observed_hash": None},
+                )
+                await audit.append(
+                    conn,
+                    task_id=task_id,
+                    step_id=p.step_id,
+                    actor="system",
+                    event_type="safety.violation",
+                    payload={"kind": "approval_payload_mismatch"},
+                )
+            await self._fail_running(
+                task_id,
+                FailureReason.APPROVAL_PAYLOAD_MISMATCH,
+                "The form changed after it was approved; nothing was submitted.",
+            )
+            return False
+        if run.relogin_used:
+            log.warning("intervention_required", extra={"kind": "session_expired"})
+            await self._fail_running(
+                task_id,
+                FailureReason.HUMAN_INTERVENTION_REQUIRED,
+                "Human intervention required (session_expired).",
+            )
+            return False
+        try:
+            login_resp = await self._worker.login(task_id)
+            redaction_sink.absorb_worker(login_resp.redactions)
+        except WorkerContextLost:
+            await self._fail_running(
+                task_id,
+                FailureReason.WORKER_INTERRUPTED,
+                "The browser context was lost.",
+                review="context lost during re-login",
+            )
+            return False
+        except WorkerTransportError as exc:
+            await self._fail_running(
+                task_id,
+                FailureReason.INFRASTRUCTURE_UNAVAILABLE,
+                "The browser worker was unreachable during re-login.",
+            )
+            log.warning("re-login unreachable for task %s: %s", task_id, exc)
+            return False
+        if not login_resp.authenticated:
+            # Re-login was refused (bad/expired credentials): a human, never a retry loop.
+            log.warning("intervention_required", extra={"kind": "login_failed"})
+            await self._fail_running(
+                task_id, FailureReason.LOGIN_FAILED, "Human intervention required (login_failed)."
+            )
+            return False
+        run.relogin_used = True
+        async with self._engine.begin() as conn:
+            await tasks_repo.orch_update(conn, task_id, relogin_used=True)
+
+        # Replay the expired step once, without an approved-payload guard (never a sensitive
+        # click: those are handled fail-closed above), against the freshly authenticated session.
+        try:
+            result = await self._worker.execute(
+                task_id, ExecuteRequest(step_id=str(p.step_id), action=p.action)
+            )
+            redaction_sink.absorb_worker(result.redactions)
+        except WorkerContextLost:
+            await self._fail_running(
+                task_id,
+                FailureReason.WORKER_INTERRUPTED,
+                "The browser context was lost.",
+                review="context lost during re-login replay",
+            )
+            return False
+        except WorkerTransportError as exc:
+            await self._fail_running(
+                task_id,
+                FailureReason.INFRASTRUCTURE_UNAVAILABLE,
+                "The browser worker was unreachable during re-login replay.",
+            )
+            log.warning("re-login replay unreachable for task %s: %s", task_id, exc)
+            return False
+        if result.snapshot is not None:
+            _sink_snapshot(result.snapshot)
+            run.snapshot = result.snapshot
+        if result.status == "succeeded" and result.record_effect is not None:
+            run.records.append(
+                TaskRecordRef(kind=result.record_effect.kind, id=result.record_effect.id)
+            )
+        if result.intervention is not None:
+            log.warning("intervention_required", extra={"kind": result.intervention.kind})
+            code = (
+                FailureReason.LOGIN_FAILED
+                if result.intervention.kind == "login_failed"
+                else FailureReason.HUMAN_INTERVENTION_REQUIRED
+            )
+            await self._fail_running(
+                task_id, code, f"Human intervention required ({result.intervention.kind})."
+            )
+            return False
+        if (
+            result.status == "succeeded"
+            and result.snapshot is not None
+            and result.snapshot.page.path == run.profile.login_path
+        ):
+            # Expired again the moment the budget was spent: fail to a human, never a third login
+            # (TC-10.9). ``succeeded`` here is the worker's silent pass on the re-login's own grace.
+            log.warning("intervention_required", extra={"kind": "session_expired"})
+            await self._fail_running(
+                task_id,
+                FailureReason.HUMAN_INTERVENTION_REQUIRED,
+                "Human intervention required (session_expired).",
+            )
+            return False
+        run.last_error_class = result.error_class
+        return True
+
+    async def _record_result_tx(
+        self,
+        task_id: uuid.UUID,
+        p: Proposal,
+        result: ExecutionResult,
+        stored: dict[str, Any],
+        snap_sha: str | None,
+        ok: bool,
+        effect: Any,
+        dispatched_at: datetime,
+    ) -> None:
+        """The result transaction. Its audit append failing rolls the whole thing back (fail closed, NFR-8)."""
+        async with self._engine.begin() as conn:
+            snap_id = (
+                await snapshots_repo.store(conn, task_id, result.snapshot) if result.snapshot else None
+            )
+            await steps_repo.set_result(
+                conn,
+                p.step_id,
+                state="succeeded" if ok else "failed",
+                execution_result=stored,
+                snapshot_id=snap_id,
+                snapshot_sha256=snap_sha,
+            )
+            if effect is not None:
+                await task_records_repo.insert_record(
+                    conn,
+                    task_id=task_id,
+                    step_id=p.step_id,
+                    kind=effect.kind,
+                    record_id=effect.id,
+                    dispatched_at=dispatched_at,
+                )
+                await tasks_repo.orch_append_created_record(
+                    conn,
+                    task_id,
+                    {"kind": effect.kind, "id": effect.id, "step_id": str(p.step_id)},
+                )
+            await tasks_repo.orch_update(
+                conn,
+                task_id,
+                consecutive_failures=0 if ok else Task.consecutive_failures + 1,
+            )
+            await audit.append(
+                conn,
+                task_id=task_id,
+                step_id=p.step_id,
+                actor="worker",
+                event_type="action.executed",
+                payload={
+                    "status": result.status,
+                    "error_class": result.error_class,
+                    "observed_url_path": result.observed_url_path,
+                    "record_effect": effect.model_dump() if effect else None,
+                    "redactions": sum(r.count for r in result.redactions),
+                },
+            )
+            await redaction_sink.flush(conn, task_id=task_id, step_id=p.step_id)
+
+    async def _record_result_fallback(
+        self,
+        task_id: uuid.UUID,
+        p: Proposal,
+        result: ExecutionResult,
+        stored: dict[str, Any],
+        snap_sha: str | None,
+        ok: bool,
+        effect: Any,
+        dispatched_at: datetime,
+    ) -> None:
+        """Post-execution audit failure after the retries (plan S7b, architecture 678): a fallback
+        transaction WITHOUT audit records the step and the created record (the record must show in the task
+        detail, TC-A.21), fails the task FAILED/AUDIT_WRITE_FAILED with needs_operator_review, and spools the
+        lost events to ``<audit_spool_dir>/<task_id>.jsonl`` for replay."""
+        moved = False
+        try:
+            async with self._engine.begin() as conn:
+                await steps_repo.set_state(
+                    conn,
+                    p.step_id,
+                    "succeeded" if ok else "failed",
+                    expect=("dispatched",),
+                    execution_result=stored,
+                    snapshot_sha256=snap_sha,
+                )
+                if effect is not None:
+                    await task_records_repo.insert_record(
+                        conn,
+                        task_id=task_id,
+                        step_id=p.step_id,
+                        kind=effect.kind,
+                        record_id=effect.id,
+                        dispatched_at=dispatched_at,
+                    )
+                    await tasks_repo.orch_append_created_record(
+                        conn,
+                        task_id,
+                        {"kind": effect.kind, "id": effect.id, "step_id": str(p.step_id)},
+                    )
+                moved = await tasks_repo.orch_fail(
+                    conn,
+                    task_id,
+                    FailureReason.AUDIT_WRITE_FAILED.value,
+                    "The result of an executed action could not be recorded.",
+                    from_status="RUNNING",
+                    needs_review="action executed but its result could not be recorded",
+                )
+                if moved:
+                    await tasks_repo.orch_write_metrics(conn, task_id)
+        except Exception:
+            log.exception("audit_write_failed", extra={"detail": "result audit fallback"})
+            return
+        if not moved:
+            return
+        audit.spool_event(
+            self._spool_dir,
+            task_id=task_id,
+            step_id=p.step_id,
+            actor="worker",
+            event_type="action.executed",
+            payload={
+                "status": result.status,
+                "error_class": result.error_class,
+                "observed_url_path": result.observed_url_path,
+                "record_effect": effect.model_dump() if effect is not None else None,
+                "redactions": sum(r.count for r in result.redactions),
+            },
+        )
+        audit.spool_event(
+            self._spool_dir,
+            task_id=task_id,
+            actor="system",
+            event_type="task.state_changed",
+            payload={
+                "from": "RUNNING",
+                "to": "FAILED",
+                "reason_code": FailureReason.AUDIT_WRITE_FAILED.value,
+                "trigger": "orchestrator",
+            },
+        )
+        audit.spool_event(
+            self._spool_dir,
+            task_id=task_id,
+            actor="system",
+            event_type="task.flagged_for_review",
+            payload={"reason": "action executed but its result could not be recorded"},
+        )
 
     # ------------------------------------------------------------------ failing a task
 
@@ -962,6 +1328,8 @@ class AgentRunner:
                 return False
             if from_status == "AWAITING_APPROVAL":
                 await approvals_repo.cancel_pending(conn, task_id, "task_failed")
+            # NFR-16 mirror of the final numbers (S7b); finished_at is already stamped by tasks_guard.
+            await tasks_repo.orch_write_metrics(conn, task_id)
             await audit.append(
                 conn,
                 task_id=task_id,
@@ -997,6 +1365,27 @@ class AgentRunner:
                 await self._fail_running(task_id, code, detail, from_status=status, review=review)
         except Exception:
             log.exception("could not fail task %s", task_id)
+
+    async def fail_close(
+        self, task_id: uuid.UUID, code: FailureReason, detail: str, *, review: str | None = None
+    ) -> None:
+        """Fail-close when the audit trail itself may be broken (TC-F.3): the normal audited path first;
+        if writing the audit record is what fails, a fallback transaction WITHOUT audit still ends the
+        task FAILED/<code> (never leave a task RUNNING behind a broken trigger) and the lost events are
+        spooled for replay. A pending approval cannot be cancelled here (``approval_cancel_pending``
+        writes audit internally); the expiry sweeper expires it once the trigger recovers."""
+        try:
+            async with self._engine.connect() as conn:
+                status = await tasks_repo.orch_get_status(conn, task_id)
+            if status not in ("RUNNING", "AWAITING_APPROVAL"):
+                return
+            if await self._fail_running(task_id, code, detail, from_status=status, review=review):
+                return
+        except Exception:
+            log.exception("audited fail-close of task %s failed, trying without audit", task_id)
+        await recovery.fail_close_fallback(
+            self._engine, self._spool_dir, task_id, code, detail, review=review
+        )
 
 
 class Scheduler:
@@ -1072,18 +1461,6 @@ class Scheduler:
         return claimed_any
 
     async def janitor_tick(self) -> int:
-        """Fail RUNNING / AWAITING_APPROVAL tasks whose run lease expired (a dead instance; D10): nothing resumes."""
-        async with self._engine.connect() as conn:
-            ids = await tasks_repo.orch_run_expired_leases(conn)
-        n = 0
-        for task_id in ids:
-            if task_id in self._running:
-                continue
-            await self._runner.fail_current(  # noqa: SLF001
-                task_id,
-                FailureReason.WORKER_INTERRUPTED,
-                "The orchestrator instance that ran this task stopped.",
-                review="run lease expired",
-            )
-            n += 1
-        return n
+        """Fail RUNNING / AWAITING_APPROVAL tasks whose run lease expired (a dead instance; D10): nothing
+        resumes. The step-closing rule lives once in ``recovery.fail_expired_runs`` (plan S7b)."""
+        return await recovery.fail_expired_runs(self._engine, running=self.running)

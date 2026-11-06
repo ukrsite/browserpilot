@@ -65,7 +65,14 @@ class Clock:
         """Shift task timestamps (``created_at``, ``verifying_started_at``, ...). Runs with the task guards disabled
         and re-enabled ``ENABLE ALWAYS`` in the same transaction."""
         s = self._backwards(seconds)
-        allowed = {"created_at", "verifying_started_at", "verification_overdue_at", "started_at", "lease_expires_at"}
+        allowed = {
+            "created_at",
+            "verifying_started_at",
+            "verification_overdue_at",
+            "started_at",
+            "lease_expires_at",
+            "intake_lease_expires_at",
+        }
         if not set(columns) <= allowed:
             raise ValueError(f"unsupported task columns {sorted(set(columns) - allowed)}")
         sets = ", ".join(f"{c} = CASE WHEN {c} IS NULL THEN NULL ELSE {c} - make_interval(secs => %s) END"

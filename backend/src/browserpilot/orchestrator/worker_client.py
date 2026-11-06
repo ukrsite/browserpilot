@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from browserpilot.contracts.snapshot import SanitizedSnapshot
 from browserpilot.contracts.worker_rpc import (
+    ContextInfo,
     CreateContextRequest,
     CreateContextResponse,
     DescribeSubmitRequest,
@@ -24,8 +25,11 @@ from browserpilot.contracts.worker_rpc import (
     FindRecordsError,
     FindRecordsRequest,
     FindRecordsResponse,
+    LoginRequest,
+    LoginResponse,
     SnapshotRequest,
 )
+from browserpilot.observability.redaction import ids_dict
 
 
 class WorkerError(Exception):
@@ -70,12 +74,16 @@ class WorkerClient:
     async def _request(
         self, method: str, path: str, body: BaseModel | None = None
     ) -> httpx.Response:
+        headers: dict[str, str] = {} if body is None else {"Content-Type": "application/json"}
+        # TC-N.16: the correlation id (the task id) travels to the worker so both sides join on it.
+        if corr := ids_dict().get("correlation_id"):
+            headers["X-Correlation-Id"] = corr
         try:
             resp = await self._http.request(
                 method,
                 path,
                 content=None if body is None else body.model_dump_json(exclude_none=False),
-                headers={"Content-Type": "application/json"} if body is not None else None,
+                headers=headers or None,
             )
         except httpx.TimeoutException as exc:
             raise WorkerTransportError(f"worker RPC timed out: {path}", timeout=True) from exc
@@ -95,6 +103,11 @@ class WorkerClient:
         except WorkerError:
             return False
         return True
+
+    async def list_contexts(self) -> list[ContextInfo]:
+        """Live worker contexts (janitor terminal-task cleanup, architecture 5.1)."""
+        resp = await self._request("GET", "/v1/contexts")
+        return [ContextInfo.model_validate(x) for x in resp.json()]
 
     async def create_context(self, task_id: uuid.UUID, profile_id: str) -> CreateContextResponse:
         req = CreateContextRequest(task_id=str(task_id), profile_id=profile_id)
@@ -133,3 +146,10 @@ class WorkerClient:
     async def execute(self, task_id: uuid.UUID, req: ExecuteRequest) -> ExecutionResult:
         resp = await self._request("POST", f"/v1/contexts/{task_id}/execute", req)
         return ExecutionResult.model_validate(resp.json())
+
+    async def login(self, task_id: uuid.UUID) -> LoginResponse:
+        """Worker-side re-login with the profile's credential refs (S7b 6.4); resets the
+        worker's one-expiry silent-pass grace, so the orchestrator's ``tasks.relogin_used``
+        is the authoritative budget."""
+        resp = await self._request("POST", f"/v1/contexts/{task_id}/login", LoginRequest())
+        return LoginResponse.model_validate(resp.json())

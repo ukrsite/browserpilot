@@ -11,6 +11,8 @@ from __future__ import annotations
 import hmac
 import logging
 import os
+import re
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import Any, TypeVar
@@ -30,7 +32,7 @@ from browserpilot.contracts.worker_rpc import (
     LoginRequest,
     SnapshotRequest,
 )
-from browserpilot.observability.redaction import configure_logging
+from browserpilot.observability.redaction import configure_logging, id_scope, install_json_logging
 from browserpilot.profiles.loader import load_profiles, parse_host_allowlist
 from browserpilot.worker.contexts import ContextError, ContextManager, scrub_environment
 from browserpilot.worker.executor import ExecError, Executor
@@ -42,6 +44,8 @@ M = TypeVar("M", bound=BaseModel)
 
 HASH_KEYS = frozenset({"observed_hash"})
 RPC_ROUTES: list[tuple[str, str]] = []  # (method, path) of every wrapped route, for tests
+# a correlation id only ever travels here from our own orchestrator: id-shaped, never free text
+_CORR_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 def encode_response(content: Any, masker: Masker) -> Any:
@@ -150,7 +154,17 @@ def create_app(
                                 for e in exc.errors()
                             )
                             return respond(*_error(422, "invalid_request", detail))
-                    result = await (fn(parsed) if task_id is None else fn(parsed, task_id))
+                    # N.16: every line logged while this RPC is handled carries the ids the request
+                    # brings (correlation from the orchestrator, a task id from path or body) plus
+                    # a fresh request id, so worker logs are joinable by task and by correlation.
+                    tid = task_id if task_id is not None else getattr(parsed, "task_id", None)
+                    corr = request.headers.get("x-correlation-id", "")
+                    with id_scope(
+                        task_id=str(tid) if tid else None,
+                        correlation_id=corr if _CORR_RE.fullmatch(corr) else None,
+                        request_id=uuid.uuid4().hex,
+                    ):
+                        result = await (fn(parsed) if task_id is None else fn(parsed, task_id))
                 except ContextError as exc:
                     return respond(*_error(exc.status, exc.code, exc.message))
                 except ExecError as exc:
@@ -258,7 +272,10 @@ def main() -> None:
     )
     app = create_app(settings)
     install_log_masking(app.state.masker)
-    uvicorn.run(app, host=settings.host, port=settings.port, log_level="info")
+    install_json_logging()  # TC-N.16: every stdout line one redacted JSON object with the bound ids
+    # log_config=None: uvicorn's own dictConfig would reinstall plain-text handlers on the
+    # uvicorn.* loggers we just pointed at the root JSON handler.
+    uvicorn.run(app, host=settings.host, port=settings.port, log_level="info", log_config=None)
 
 
 if __name__ == "__main__":

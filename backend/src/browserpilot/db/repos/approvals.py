@@ -5,7 +5,7 @@ Roles
 - bp_api: `list_pending`, `get`, `decide` (EXECUTE approval_decide: the only way an approval is decided; the live
   operator session is re-validated inside the database), `cancel_pending`.
 - bp_orch: `insert_pending` (born pending, task must be RUNNING), `get_for_step`, `consume` (UPDATE (consumed_at) only),
-  `expire_due` (EXECUTE approval_expire), `cancel_pending`.
+  sweeper helpers `due_expired` + `expire_one` (EXECUTE approval_expire; expire_due composes them), `cancel_pending`.
 No role can UPDATE approvals.status / decided_by / decided_at directly.
 
 Ordering contract G-26 (hard invariant for every caller, asserted by TC-25.*): the approval INSERT
@@ -187,28 +187,36 @@ async def consume(conn: AsyncConnection, approval_id: uuid.UUID, payload_hash: s
     return r.first() is not None
 
 
+_EXPIRE = sa.text("SELECT approval_expire(:id)").bindparams(
+    sa.bindparam("id", type_=pg.UUID(as_uuid=True))
+)
+
+
+async def due_expired(conn: AsyncConnection) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    """``(approval_id, task_id)`` of every pending approval past ``expires_at``, oldest first."""
+    rows = (
+        await conn.execute(
+            sa.select(Approval.id, Approval.task_id)
+            .where(Approval.status == "pending", Approval.expires_at < sa.func.now())
+            .order_by(Approval.expires_at)
+        )
+    ).all()
+    return [(r[0], r[1]) for r in rows]
+
+
+async def expire_one(conn: AsyncConnection, approval_id: uuid.UUID) -> bool:
+    """Run ``approval_expire`` for one approval in the CALLER's transaction (it expires the row, fails the
+    task APPROVAL_EXPIRED and writes its own audit events; if the audit write fails it raises and the
+    caller's transaction rolls back — fail closed)."""
+    res = await conn.execute(_EXPIRE, {"id": approval_id})
+    return bool(res.scalar_one())
+
+
 async def expire_due(conn: AsyncConnection) -> int:
     """Sweeper: expire every pending approval past expires_at (each via approval_expire, which fails its task)."""
-    ids = (
-        (
-            await conn.execute(
-                sa.text(
-                    "SELECT id FROM approvals WHERE status = 'pending' AND expires_at < now() ORDER BY expires_at"
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
     n = 0
-    for aid in ids:
-        res = await conn.execute(
-            sa.text("SELECT approval_expire(:id)").bindparams(
-                sa.bindparam("id", type_=pg.UUID(as_uuid=True))
-            ),
-            {"id": aid},
-        )
-        n += 1 if res.scalar_one() else 0
+    for aid, _task in await due_expired(conn):
+        n += 1 if await expire_one(conn, aid) else 0
     return n
 
 

@@ -9,11 +9,13 @@ decided approval or move AWAITING_APPROVAL back to RUNNING: ``approval_decide`` 
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 import uuid
 from datetime import datetime
 from enum import StrEnum
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from browserpilot.contracts.actions import Click, RequestApproval
@@ -33,7 +35,13 @@ from browserpilot.domain.approval_payload import (
     payload_hash,
 )
 from browserpilot.orchestrator import redaction_sink
-from browserpilot.orchestrator.worker_client import WorkerClient
+from browserpilot.orchestrator.worker_client import (
+    WorkerClient,
+    WorkerContextLost,
+    WorkerTransportError,
+)
+
+log = logging.getLogger(__name__)
 
 TERMINAL = frozenset({"SUCCEEDED", "FAILED", "CANCELLED"})
 
@@ -207,9 +215,67 @@ async def wait_for_decision(
             if appr["status"] == "approved" and status == "RUNNING" and appr["consumed_at"] is None:
                 return WaitResult.APPROVED
         if time.monotonic() - last_keepalive >= keepalive_s:
-            await worker.keepalive(task_id)
+            await _keepalive_with_retries(worker, task_id)
             last_keepalive = time.monotonic()
         await asyncio.sleep(poll_s)
+
+
+async def _keepalive_with_retries(worker: WorkerClient, task_id: uuid.UUID) -> None:
+    """A momentary transport blip must not fail a task that awaits approval: the keep-alive gets 3
+    retries, 1 s apart (TC-F.3 "after bounded retry"). A lost context raises immediately (that IS fatal);
+    a still-failing transport raises ``WorkerError`` for ``AgentRunner._wait`` to fail
+    INFRASTRUCTURE_UNAVAILABLE."""
+    for attempt in range(4):  # first try + 3 retries
+        try:
+            await worker.keepalive(task_id)
+            return
+        except WorkerContextLost:
+            raise
+        except WorkerTransportError as exc:
+            if attempt == 3:
+                raise WorkerTransportError(
+                    f"keepalive failed after 3 retries: {exc}"
+                ) from exc
+            await asyncio.sleep(1.0)
+
+
+async def _db_alive(engine: AsyncEngine) -> bool:
+    """Cheap probe used to tell a dead database from a broken trigger inside a failing statement."""
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(sa.select(sa.literal(1)))  # Core expression, not text() (C11)
+        return True
+    except Exception:
+        return False
+
+
+async def sweep_expiries(
+    engine: AsyncEngine, *, retries: int = 3, pause_s: float = 1.0
+) -> list[uuid.UUID]:
+    """Expire every due pending approval through ``approval_expire``, ONE transaction per approval so a
+    single poison row cannot block the rest. Every failure first checks liveness: if the database itself is
+    unreachable the error propagates and the next beat retries — postgres dying must not fail-close tasks
+    (TC-12.1/12.8). A failure on a live database (the definer's audit write raising, NFR-8) is retried up
+    to ``retries`` times, 1 s apart; then the affected task ids are returned, so the caller can fail-close
+    them FAILED/AUDIT_WRITE_FAILED (TC-F.3: audit failure while AWAITING_APPROVAL still ends the task)."""
+    async with engine.connect() as conn:
+        rows = await approvals_repo.due_expired(conn)
+    broken: list[uuid.UUID] = []
+    for aid, tid in rows:
+        for attempt in range(retries + 1):
+            try:
+                async with engine.begin() as conn:
+                    await approvals_repo.expire_one(conn, aid)
+                break
+            except Exception:
+                if not await _db_alive(engine):
+                    raise
+                if attempt == retries:
+                    log.error("approval_expire for %s keeps failing while the database answers", aid)
+                    broken.append(tid)
+                else:
+                    await asyncio.sleep(pause_s)
+    return broken
 
 
 async def dispatch_fenced(

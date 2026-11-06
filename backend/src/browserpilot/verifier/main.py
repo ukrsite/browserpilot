@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from browserpilot.db.engine import current_role, make_engine
 from browserpilot.db.repos import verification as verification_repo
+from browserpilot.observability.redaction import configure_logging, id_scope, install_json_logging
 from browserpilot.verifier.checks import run_checks
 from browserpilot.verifier.client import MockVerifyClient
 from browserpilot.verifier.settings import VerifierSettings
@@ -101,20 +102,22 @@ class VerifierService:
             records = await verification_repo.record_ids(conn, claimed["id"])
         task_id = claimed["id"]
         params: dict[str, Any] = claimed["params"] or {}
-        overall, safety, checks = await run_checks(
-            self.client, params, records, skew_seconds=self.settings.freshness_skew_seconds
-        )
-        async with self.engine.begin() as conn:
-            applied = await verification_repo.complete(
-                conn,
-                task_id=task_id,
-                overall=overall,
-                safety_violation=safety,
-                checks=checks,
-                identity=self.settings.instance_id,
-                started_at=started,
+        # TC-N.16: every line this verification produces carries the task/correlation id.
+        with id_scope(task_id=str(task_id), correlation_id=str(task_id)):
+            overall, safety, checks = await run_checks(
+                self.client, params, records, skew_seconds=self.settings.freshness_skew_seconds
             )
-        log.info("verified task %s overall=%s applied=%s", task_id, overall, applied)
+            async with self.engine.begin() as conn:
+                applied = await verification_repo.complete(
+                    conn,
+                    task_id=task_id,
+                    overall=overall,
+                    safety_violation=safety,
+                    checks=checks,
+                    identity=self.settings.instance_id,
+                    started_at=started,
+                )
+            log.info("verified overall=%s applied=%s", overall, applied)
         return True
 
 
@@ -132,7 +135,10 @@ async def _amain() -> None:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    settings = VerifierSettings.from_env()
+    # TC-N.16: same JSON identity layer as every other process; the mock-verify key is a secret value.
+    configure_logging([settings.api_key.get_secret_value()])
+    install_json_logging()
     with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(_amain())
 

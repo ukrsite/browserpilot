@@ -255,3 +255,104 @@ async def orch_run_expired_leases(conn: AsyncConnection) -> list[uuid.UUID]:
         )
     )
     return [x for (x,) in r.all()]
+
+
+# --- S7b: per-task metrics (NFR-16), verification overdue and the janitor's terminal sweep -------
+
+
+async def orch_write_metrics(conn: AsyncConnection, task_id: uuid.UUID) -> dict[str, Any]:
+    """Recompute the ``tasks.metrics`` JSONB mirror from the rows themselves (architecture 13.4 NFR-16).
+
+    Idempotent and safe to call from any transaction that touches the task; the columns below are all
+    readable by bp_orch. ``duration_seconds`` ends at ``finished_at`` once the task is terminal
+    (stamp-only writes go through tasks_guard, so this function never sets it), and equals the running
+    elapsed time until then.
+    """
+    row = (
+        (
+            await conn.execute(
+                sa.text(
+                    "SELECT t.step_count, t.approval_wait_seconds, t.relogin_used, t.status, "
+                    "extract(epoch FROM coalesce(t.finished_at, now()) - t.started_at) AS duration, "
+                    "(SELECT count(*) FROM model_calls mc WHERE mc.task_id = t.id) AS model_calls, "
+                    "(SELECT coalesce(sum((mc.usage->>'input_tokens')::int), 0) FROM model_calls mc "
+                    " WHERE mc.task_id = t.id) AS input_tokens, "
+                    "(SELECT coalesce(sum((mc.usage->>'output_tokens')::int), 0) FROM model_calls mc "
+                    " WHERE mc.task_id = t.id) AS output_tokens, "
+                    "(SELECT count(*) FROM task_steps s WHERE s.task_id = t.id AND s.validation_result = 'invalid') "
+                    " AS validation_rejections, "
+                    "(SELECT count(*) FROM approvals a WHERE a.task_id = t.id) AS approvals_requested, "
+                    "(SELECT count(*) FROM approvals a WHERE a.task_id = t.id AND a.status = 'approved') "
+                    " AS approvals_granted, "
+                    "(SELECT count(*) FROM approvals a WHERE a.task_id = t.id AND a.status = 'rejected') "
+                    " AS approvals_rejected, "
+                    "(SELECT r.overall FROM verification_reports r WHERE r.task_id = t.id "
+                    " ORDER BY r.completed_at DESC, r.id LIMIT 1) AS verification_result "
+                    "FROM tasks t WHERE t.id = :id"
+                ),
+                {"id": task_id},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        return {}
+    metrics: dict[str, Any] = {
+        "step_count": int(row["step_count"]),
+        "duration_seconds": float(row["duration"] or 0),
+        "approval_wait_seconds": int(row["approval_wait_seconds"]),
+        "model_calls": int(row["model_calls"]),
+        "input_tokens": int(row["input_tokens"]),
+        "output_tokens": int(row["output_tokens"]),
+        "validation_rejections": int(row["validation_rejections"]),
+        "approvals_requested": int(row["approvals_requested"]),
+        "approvals_granted": int(row["approvals_granted"]),
+        "approvals_rejected": int(row["approvals_rejected"]),
+        "relogin_used": bool(row["relogin_used"]),
+        "verification_result": row["verification_result"],
+    }
+    await orch_update(conn, task_id, metrics=metrics)
+    return metrics
+
+
+async def orch_verifying_overdue(conn: AsyncConnection, *, threshold_s: float) -> list[uuid.UUID]:
+    """VERIFYING tasks strictly longer than ``threshold_s`` past verifying_started_at with no marker yet."""
+    r = await conn.execute(
+        sa.text(
+            "SELECT id FROM tasks WHERE status = 'VERIFYING' AND verification_overdue_at IS NULL "
+            "AND verifying_started_at IS NOT NULL "
+            "AND now() - verifying_started_at > make_interval(secs => :t) ORDER BY created_at, id"
+        ),
+        {"t": threshold_s},
+    )
+    return [x for (x,) in r.all()]
+
+
+async def orch_set_verification_overdue(conn: AsyncConnection, task_id: uuid.UUID) -> bool:
+    """Set the overdue marker once; False when another writer already marked it or the status moved."""
+    r = await conn.execute(
+        sa.text(
+            "UPDATE tasks SET verification_overdue_at = now() "
+            "WHERE id = :id AND status = 'VERIFYING' AND verification_overdue_at IS NULL RETURNING id"
+        ),
+        {"id": task_id},
+    )
+    return r.first() is not None
+
+
+async def orch_terminal_metrics_stale(conn: AsyncConnection) -> list[uuid.UUID]:
+    """Terminal tasks whose ``metrics.duration_seconds`` is missing or predates the final ``finished_at``.
+
+    Covers SUCCEEDED (written at the VERIFYING transition, refreshed here) and CANCELLED / intake-failed
+    tasks the orchestrator never ran to a terminal transition itself.
+    """
+    r = await conn.execute(
+        sa.text(
+            "SELECT id FROM tasks WHERE status IN ('SUCCEEDED','FAILED','CANCELLED') AND ("
+            "  metrics->>'duration_seconds' IS NULL"
+            "  OR COALESCE((metrics->>'duration_seconds')::double precision, -1.0)"
+            "     < COALESCE(extract(epoch FROM finished_at - started_at), -1.0)) ORDER BY created_at, id"
+        )
+    )
+    return [x for (x,) in r.all()]

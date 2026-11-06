@@ -35,6 +35,12 @@ class OrchestratorSettings(BaseModel):
     mock_app_url: str = "http://mock-app:8081"
     instance_label: str | None = None
     instance_id: str = Field(default_factory=lambda: f"orch-{uuid.uuid4()}")
+    # S7b (architecture 13.1): retention window, the audit spool directory and the verification-overdue
+    # threshold. The janitor marks a VERIFYING task overdue only when the elapsed time is STRICTLY
+    # greater than verify_overdue_seconds; needs_operator_review is never set by it.
+    snapshot_retention_days: int = 30
+    audit_spool_dir: str = "/var/lib/browserpilot/audit_spool"
+    verify_overdue_seconds: float = 120.0
     # cadences (seconds); the defaults are the architecture values, tests shorten the polls.
     # QA 2.5 names: BP_ORCH_POLL_MS / BP_ORCH_SWEEP_SECONDS override BP_ORCH_POLL_SECONDS /
     # BP_ORCH_SWEEPER_SECONDS when both are present.
@@ -73,6 +79,7 @@ class OrchestratorSettings(BaseModel):
             "OPENAI_BASE_URL": "openai_base_url",
             "OPENAI_STRUCTURED_MODE": "openai_structured_mode",
             "MOCK_APP_URL": "mock_app_url",
+            "AUDIT_SPOOL_DIR": "audit_spool_dir",
         }
         for env_name, field in simple.items():
             if (v := get(env_name)) is not None:
@@ -100,6 +107,10 @@ class OrchestratorSettings(BaseModel):
                 values[field] = float(v)
         if (v := get("LEASE_TTL_SECONDS")) is not None:
             values["lease_ttl_seconds"] = int(v)
+        if (v := get("SNAPSHOT_RETENTION_DAYS")) is not None:
+            values["snapshot_retention_days"] = int(v)
+        if (v := get("VERIFY_OVERDUE_SECONDS")) is not None:
+            values["verify_overdue_seconds"] = float(v)
         # QA 2.5 names take precedence over the earlier *_SECONDS spellings.
         if (v := get("POLL_MS")) is not None:
             values["poll_seconds"] = float(v) / 1000.0

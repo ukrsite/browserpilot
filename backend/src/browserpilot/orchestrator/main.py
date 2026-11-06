@@ -1,11 +1,13 @@
 # ruff: noqa: E501
 """Orchestrator composition root (architecture 5.1): ``python -m browserpilot.orchestrator.main``.
 
-Loops: intake, scheduler (+ ``run_task`` coroutines), approval expiry sweeper (5 s), janitor (30 s) and the
-``orchestrator_status`` upsert (10 s, plan S7a: every beat is a full snapshot, including registry problems
-and the mock-app probe, so ``/ready`` and ``/api/providers`` work against a real orchestrator). NOTIFY hints
-are not used yet: every loop polls, and the poll is the correctness path. The instance id is a fresh random
-value at every start.
+Loops: intake, scheduler (+ ``run_task`` coroutines), approval expiry sweeper (5 s, per-approval transaction
+with audit-broken fail-close), janitor (30 s: expired leases, terminal-task contexts, verification-overdue,
+stale metrics), retention (daily 03:00 UTC boundary, at-startup-if-missed) and the ``orchestrator_status``
+upsert (10 s, plan S7a: every beat is a full snapshot, including registry problems and the mock-app probe, so
+``/ready`` and ``/api/providers`` work against a real orchestrator). Every loop polls — that is the
+correctness path; NOTIFY carries the task id only and nothing here depends on delivery (TC-D.16). The
+instance id is a fresh random value at every start.
 
 A provider that cannot be built (unknown name, missing key, missing base URL — TC-11.16 / TC-P.19) does not
 kill the process: the scheduling loops never start (tasks stay PENDING) and the status loop keeps beating
@@ -19,18 +21,21 @@ import asyncio
 import contextlib
 import logging
 import signal
-import sys
-import traceback
 from collections.abc import Awaitable, Callable
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from browserpilot.contracts.reasons import FailureReason
 from browserpilot.db.engine import current_role, make_engine
-from browserpilot.db.repos import approvals as approvals_repo
 from browserpilot.db.repos import status as status_repo
-from browserpilot.observability.redaction import configure_logging, get_processor
-from browserpilot.orchestrator import redaction_sink
+from browserpilot.observability.redaction import (
+    configure_logging,
+    get_processor,
+    install_json_logging,
+)
+from browserpilot.orchestrator import approvals as approvals_flow
+from browserpilot.orchestrator import recovery, redaction_sink
 from browserpilot.orchestrator.agent_loop import AgentRunner, Scheduler
 from browserpilot.orchestrator.intake import IntakeLoop
 from browserpilot.orchestrator.llm.context_builder import ContextBuilder
@@ -67,6 +72,7 @@ class OrchestratorService:
         )
         self._tasks: list[asyncio.Task[None]] = []
         self._scheduler: Scheduler | None = None
+        self._runner: AgentRunner | None = None
         self._gateway: LLMGateway | None = None
         self._provider_problem: str | None = None
         self._instance = settings.instance_id
@@ -97,11 +103,47 @@ class OrchestratorService:
         builder = ContextBuilder(redactor)
 
         async def sweep() -> None:
-            async with self.engine.begin() as conn:
-                await approvals_repo.expire_due(conn)
+            # one transaction per due approval; a persistently-failing approval_expire on a LIVE database
+            # (broken audit trigger, NFR-8) returns its task for AUDIT_WRITE_FAILED fail-close (TC-F.3).
+            broken = await approvals_flow.sweep_expiries(self.engine)
+            for tid in broken:
+                if self._runner is not None:
+                    await self._runner.fail_close(  # noqa: SLF001
+                        tid,
+                        FailureReason.AUDIT_WRITE_FAILED,
+                        "The approval-expiry audit record could not be written.",
+                        review="approval expiry audit could not be written",
+                    )
+                else:
+                    await recovery.fail_close_fallback(
+                        self.engine,
+                        s.audit_spool_dir,
+                        tid,
+                        FailureReason.AUDIT_WRITE_FAILED,
+                        "The approval-expiry audit record could not be written.",
+                        review="approval expiry audit could not be written",
+                    )
+
+        async def janitor() -> None:
+            await recovery.janitor_tick(
+                self.engine,
+                self.worker,
+                running=self._scheduler.running if self._scheduler else frozenset(),
+                verify_overdue_s=s.verify_overdue_seconds,
+            )
+
+        async def retention() -> None:
+            await recovery.retention_tick(self.engine, retention_days=s.snapshot_retention_days)
 
         async def status() -> None:
             await self._upsert_status()
+
+        # NFR-9 (TC-12.1): a task whose lease is ALREADY expired fails immediately at startup, even when
+        # scheduling is disabled. A failure here only costs the immediate beat; the janitor loop retries.
+        try:
+            await recovery.startup_recovery(self.engine)
+        except Exception:
+            log.exception("startup_recovery failed; the janitor loop will retry the work")
 
         if gateway is not None:
             intake = IntakeLoop(
@@ -126,7 +168,9 @@ class OrchestratorService:
                 heartbeat_s=s.heartbeat_seconds,
                 keepalive_s=s.keepalive_seconds,
                 lease_ttl_s=s.lease_ttl_seconds,
+                spool_dir=s.audit_spool_dir,
             )
+            self._runner = runner
             scheduler = Scheduler(
                 self.engine,
                 runner,
@@ -141,10 +185,16 @@ class OrchestratorService:
                 asyncio.create_task(scheduler.run_forever(), name="scheduler"),
             ]
         else:
+            self._runner = None
+            self._scheduler = None
             self._tasks = []
+        # janitor and retention run even when scheduling is disabled: fail-safe recovery and the purge
+        # trail are state-management duties, not agent duties (plan S7b, architecture 5.1).
         self._tasks += [
             asyncio.create_task(_every(s.sweeper_seconds, sweep, "sweeper"), name="sweeper"),
             asyncio.create_task(_every(s.status_seconds, status, "status"), name="status"),
+            asyncio.create_task(_every(s.janitor_seconds, janitor, "janitor"), name="janitor"),
+            asyncio.create_task(_every(60.0, retention, "retention"), name="retention"),
         ]
         # one beat immediately so /ready and /api/providers see a fresh row without waiting 10 s
         await self._upsert_status()
@@ -156,10 +206,21 @@ class OrchestratorService:
         )
 
     async def stop(self) -> None:
+        # graceful shutdown still ends its tasks (TC-N.9): a SIGTERM must not leave them RUNNING for the
+        # lease TTL to expire. Capture the ids first: run_task coroutines pop themselves on cancellation.
+        ids = self._scheduler.running if self._scheduler else set()
         for t in self._tasks:
             t.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks = []
+        if self._runner is not None:
+            for tid in ids:
+                await self._runner.fail_close(  # noqa: SLF001
+                    tid,
+                    FailureReason.WORKER_INTERRUPTED,
+                    "The orchestrator instance shut down.",
+                    review="orchestrator stopped",
+                )
         await self.worker.aclose()
         await self.engine.dispose()
 
@@ -224,18 +285,6 @@ async def _every(seconds: float, fn: Callable[[], Awaitable[object]], name: str)
         await asyncio.sleep(seconds)
 
 
-class _TracebackFilter(logging.Filter):
-    """Mask exact secrets and secret shapes inside rendered exception tracebacks (TC-16.4)."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        if record.exc_info and not record.exc_text:
-            with contextlib.suppress(Exception):
-                record.exc_text = get_processor().redact(
-                    "".join(traceback.format_exception(*record.exc_info))
-                )
-        return True
-
-
 def _install_stdout_logging() -> None:
     """The container's log surface: one stdout handler whose records pass through the processor.
 
@@ -255,18 +304,7 @@ def _install_stdout_logging() -> None:
 
         redacted_factory._bp_orch_redacted = True  # type: ignore[attr-defined]
         logging.setLogRecordFactory(redacted_factory)
-    root = logging.getLogger()
-    if not any(
-        isinstance(h, logging.StreamHandler) and getattr(h.stream, "name", "") == "<stdout>"
-        for h in root.handlers
-    ):
-        handler = logging.StreamHandler(sys.stdout)
-        handler.setFormatter(
-            logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
-        )
-        handler.addFilter(_TracebackFilter())
-        root.addHandler(handler)
-    root.setLevel(logging.INFO)
+    install_json_logging()  # every line one redacted JSON object with the bound ids (TC-N.16)
 
 
 async def _amain() -> None:
