@@ -79,6 +79,34 @@ def _create_script(name: str, customer: str, tail_navs: int, barrier: str | None
     return {"name": name, "extract_params": {**CREATE_PARAMS, "customer": {"name": customer}}, "steps": steps, "faults": []}
 
 
+def _job_script(name: str, customer: str) -> dict[str, Any]:
+    """Login, one approved customer create and one approved job create (two gated clicks, like the NEW
+    script). The job's by-id read is the route ``visible_after_attempt`` hooks -- the customer's checks
+    answer off the name-search read alone (verifier/checks.py), which the fault does not touch."""
+    steps: list[dict[str, Any]] = LOGIN_STEPS + [
+        {"emit": {"type": "navigate", "url": f"{MOCK}/app/customers/new", "rationale": "open the form"}},
+        {"emit": {"type": "fill", "target": {"role": "textbox", "name": "Name"}, "text": customer}},
+        {"emit": {"type": "click", "target": {"role": "button", "name": "Create customer"}, "rationale": "sensitive submit"}},
+        {"emit": {"type": "navigate", "url": f"{MOCK}/app/jobs/new", "rationale": "open the job form"}},
+        {"emit": {"type": "select", "target": {"role": "combobox", "name": "Customer"}, "option": "$customer_id"}},
+        {"emit": {"type": "fill", "target": {"role": "textbox", "name": "Description"}, "text": "boiler repair"}},
+        {"emit": {"type": "click", "target": {"role": "button", "name": "Create job"}, "rationale": "sensitive submit"}},
+        {"emit": {"type": "finish", "outcome": "completed", "summary": f"Created customer {customer} and a boiler repair job."}},
+    ]
+    return {
+        "name": name,
+        "extract_params": {
+            "requested_scope": "job",
+            "customer": {"name": customer},
+            "job": {"description": "boiler repair"},
+            "invoice": None,
+            "unsupported_intent": None,
+        },
+        "steps": steps,
+        "faults": [],
+    }
+
+
 # --------------------------------------------------------------------------------------------- helpers
 
 
@@ -135,6 +163,16 @@ def _to_status(client: httpx.Client, task_id: str, want: str, timeout: float = 1
             return t
         time.sleep(0.3)
     raise AssertionError(f"never reached {want}; last={_get(client, task_id)}")
+
+
+def _bail(owner: Any, task_id: str, msg: str) -> None:
+    t = owner("SELECT status, failure_reason, needs_operator_review FROM tasks WHERE id = %s", [task_id])[0]
+    st = owner(
+        "SELECT seq, action_type, state, validation_errors FROM task_steps WHERE task_id = %s ORDER BY seq",
+        [task_id],
+    )
+    ap = owner("SELECT status, requested_at FROM approvals WHERE task_id = %s ORDER BY requested_at", [task_id])
+    raise AssertionError(f"{msg}: task={t} steps={st} approvals={ap}")
 
 
 def _actions(tap: Any, task_id: str) -> list[dict[str, Any]]:
@@ -268,17 +306,28 @@ def test_a20_relogin_budget_and_the_walls(operator_client: httpx.Client, sqlx, s
     try:
         t = _run_to_terminal(operator_client, t1)
         assert t["status"] == "SUCCEEDED", t
-        assert t["relogin_used"] is True, t
+        # QA TC-N.17 places relogin_used in the API's metrics dict (routers/tasks.py view)
+        assert t["metrics"]["relogin_used"] is True, t
         assert len(_login_posts(tap)) == logins0 + 2, "the repair used the wrong number of logins"
     finally:
         mock_api.clear_fault("session_expire_after")
 
     # (b) a second expiry while the budget is spent: terminal, human intervention required
-    sp.custom(_create_script("a20-budget-twice", "Beta Heating", 5, barrier="a20-twice-arm"), name="a20-budget-twice")
+    # a fresh name: find_customer's zero-matches precondition (domain/policy.py) must hold for THIS
+    # phase's create -- phase (a)'s customer is still there, TC-A.20's contract is the budget, not the name
+    sp.custom(_create_script("a20-budget-twice", "Beta Two", 5, barrier="a20-twice-arm"), name="a20-budget-twice")
     barriers.reset("a20-twice-arm")
     logins1 = len(_login_posts(tap))
     t2 = _submit(operator_client)
-    assert _decide(operator_client, _pending(operator_client, t2), "approve").status_code == 200
+    try:
+        appr2 = _pending(operator_client, t2)
+    except AssertionError:
+        row = sqlx("owner")("SELECT status, failure_reason FROM tasks WHERE id = %s", [t2])[0]
+        steps = sqlx("owner")(
+            "SELECT seq, action_type, state, validation_errors FROM task_steps WHERE task_id = %s ORDER BY seq", [t2]
+        )
+        raise AssertionError(f"t2 never reached AWAITING_APPROVAL; row={row}; steps={steps}") from None
+    assert _decide(operator_client, appr2, "approve").status_code == 200
     barriers.wait("a20-twice-arm")
     assert mock_api.set_fault("session_expire_after", requests=3).status_code == 200
     barriers.go("a20-twice-arm")
@@ -328,10 +377,12 @@ def test_a21_an_executed_create_survives_rejection_cancellation_and_audit_failur
     after an approved create all leave the customer created and listed on the task -- the audit variant also
     flags the run for review and spools the lost events."""
     owner = sqlx("owner")
-    sp.use("NEW")
-
+    # phase isolation without mid-test mock resets: every phase runs its own script under a fresh customer
+    # name, so find_customer's zero-matches precondition (domain/policy.py) gates each create cleanly --
+    # a reset while the worker context is live can race the next approved click (WORKER_INTERRUPTED)
     # (a) rejected AFTER an approved create
-    t_rej = _submit(operator_client)
+    sp.custom(_job_script("a21-reject", "Cinder Cooling"), name="a21-reject")
+    t_rej = _submit(operator_client, "Create a new customer named Cinder Cooling and a job")
     assert _decide(operator_client, _pending(operator_client, t_rej), "approve").status_code == 200
     assert _decide(operator_client, _pending(operator_client, t_rej), "reject").status_code == 200
     t = _run_to_terminal(operator_client, t_rej)
@@ -343,20 +394,38 @@ def test_a21_an_executed_create_survives_rejection_cancellation_and_audit_failur
     ), "the rejection is not in the trail"
 
     # (b) cancelled AFTER an approved create
-    t_can = _submit(operator_client)
-    assert _decide(operator_client, _pending(operator_client, t_can), "approve").status_code == 200
-    _pending(operator_client, t_can)
+    sp.custom(_job_script("a21-cancel", "Dune Roofing"), name="a21-cancel")
+    t_can = _submit(operator_client, "Create a new customer named Dune Roofing and a job")
+    try:
+        assert _decide(operator_client, _pending(operator_client, t_can), "approve").status_code == 200
+        _pending(operator_client, t_can)
+    except AssertionError as exc:
+        _bail(owner, t_can, str(exc))
     assert operator_client.post(
         f"/api/tasks/{t_can}/cancel", json={}, headers=_csrf(operator_client)
     ).status_code == 200
     t = _run_to_terminal(operator_client, t_can)
     assert t["status"] == "CANCELLED", t
-    assert [r["kind"] for r in t["created_records"]] == ["customer"], "the executed create vanished from the task"
+    kinds = [r["kind"] for r in t["created_records"]]
+    if kinds != ["customer"]:
+        st = owner(
+            "SELECT seq, action_type, state, validation_errors FROM task_steps WHERE task_id = %s ORDER BY seq",
+            [t_can],
+        )
+        ap = owner(
+            "SELECT status, consumed_at IS NOT NULL AS consumed, requested_at"
+            " FROM approvals WHERE task_id = %s ORDER BY requested_at",
+            [t_can],
+        )
+        tr = owner("SELECT kind, observed_at FROM task_records WHERE task_id = %s ORDER BY observed_at", [t_can])
+        raise AssertionError(f"created_records={kinds}; steps={st}; approvals={ap}; records={tr}")
+    assert kinds == ["customer"], "the executed create vanished from the task"
     assert int(owner("SELECT count(*) AS n FROM task_records WHERE task_id = %s", [t_can])[0]["n"]) == 1
 
     # (c) the audit of the executed create fails after three retries: recorded without its audit, flagged,
     # spooled -- the customer still happened and still stands listed (the TC-13.10 story end to end)
-    t_aud = _submit(operator_client)
+    sp.custom(_create_script("a21-audit", "Ember Works", 0), name="a21-audit")
+    t_aud = _submit(operator_client, "Create a new customer named Ember Works")
     appr = _pending(operator_client, t_aud)  # reaching AWAITING is what makes the step row queryable
     step = owner(
         "SELECT id::text AS i FROM task_steps WHERE task_id = %s AND action_type = 'click'"
@@ -365,7 +434,7 @@ def test_a21_an_executed_create_survives_rejection_cancellation_and_audit_failur
     )[0]["i"]
     owner(
         "CREATE OR REPLACE FUNCTION public.bp_a21_raise() RETURNS trigger LANGUAGE plpgsql "
-        "AS $tr$ BEGIN RAISE EXCEPTION 'TC-A.21 test-blocked audit write' END $tr$",
+        "AS $tr$ BEGIN RAISE EXCEPTION 'TC-A.21 test-blocked audit write'; END; $tr$",
         [],
     )
     owner(
@@ -403,7 +472,7 @@ def test_a21_an_executed_create_survives_rejection_cancellation_and_audit_failur
 
 @pytest.mark.tc("TC-A.22")
 def test_a22_transient_and_persistent_verification_failure_and_payload_drift(
-    operator_client: httpx.Client, sqlx, sp, kill, mock_api
+    operator_client: httpx.Client, sqlx, sp, mock_api
 ) -> None:
     """The verifier recovers from a first read that fails, refuses to pretend when it cannot reach the truth
     for its whole budget, and a payload that drifted around the approved action is a mismatch -- never a
@@ -411,34 +480,51 @@ def test_a22_transient_and_persistent_verification_failure_and_payload_drift(
     # (a) transient: mock-verify is down when the first read attempt lands and back inside the per-read
     # budget (3 attempts, 2 s apart -- verifier/client.py) so the retry envelope itself recovers the check
     owner = sqlx("owner")
-    kill.stop("mock-verify")
+    # (a) transient: the job's by-id read 404s twice and recovers on the LAST permitted attempt --
+    # MA:visible_after_attempt k=3 is TC-7.19's own row (the customer's checks answer off the un-hooked
+    # name-search read alone, verifier/checks.py:113; the job by-id read at checks.py:197 is the hooked
+    # route). The replica catches up INSIDE the per-read budget (3 attempts, 2 s apart, client.py:6), so
+    # the retry envelope itself recovers the run -- no service restart to race against.
+    mock_api.set_fault("visible_after_attempt", k=3)
     try:
-        sp.custom(_create_script("a22-transient", "Kestrel Cooling", 0), name="a22-transient")
-        t_a = _submit(operator_client, "Create a new customer named Kestrel Cooling")
+        sp.custom(_job_script("a22-transient", "Kestrel Cooling"), name="a22-transient")
+        t_a = _submit(operator_client, "Create a new customer named Kestrel Cooling and a job")
         assert _decide(operator_client, _pending(operator_client, t_a), "approve").status_code == 200
-        assert _to_status(operator_client, t_a, "VERIFYING")["status"] == "VERIFYING"
-        time.sleep(2.0)  # the first read attempt lands on the outage; the second is the recovery
-        assert _get(operator_client, t_a)["status"] == "VERIFYING", "a failed read was treated as final"
-        assert int(owner("SELECT count(*) AS n FROM verification_reports WHERE task_id = %s", [t_a])[0]["n"]) == 0
+        assert _decide(operator_client, _pending(operator_client, t_a), "approve").status_code == 200
+        assert _run_to_terminal(operator_client, t_a, timeout=180)["status"] == "SUCCEEDED", (
+            "the retry envelope never recovered the run"
+        )
     finally:
-        kill.start("mock-verify")
-        kill.wait_running("mock-verify")
-    assert _run_to_terminal(operator_client, t_a)["status"] == "SUCCEEDED", "the retry never recovered the run"
+        mock_api.clear_fault("visible_after_attempt")
+    rep_a = owner("SELECT overall, checks FROM verification_reports WHERE task_id = %s", [t_a])
+    assert len(rep_a) == 1 and rep_a[0]["overall"] == "pass", rep_a
+    checks_a = rep_a[0]["checks"]
+    checks_a = json.loads(checks_a) if isinstance(checks_a, str) else checks_a
+    job_a = [c for c in checks_a if c["check"] == "description_equals"]
+    assert job_a and [a["outcome"] for a in job_a[0]["attempts"]] == ["not_found", "not_found", "ok"], (
+        f"the transient read never failed and recovered inside the budget: {job_a}"
+    )
 
-    # (b) persistent: mock-verify stays unreachable -- every attempt fails, the report says so, VERIFICATION_FAILED
-    sp.custom(_create_script("a22-persistent", "Maple Roofing", 0), name="a22-persistent")
-    kill.stop("mock-verify")
+    # (b) persistent: k=4 -- the replica never catches up, 404 to the last permitted attempt (TC-7.19's
+    # k=4 row): exactly 3 attempts logged, all not_found, and the report refuses to pass (client.py:6)
+    sp.custom(_job_script("a22-persistent", "Maple Roofing"), name="a22-persistent")
+    mock_api.set_fault("visible_after_attempt", k=4)
     try:
-        t_b = _submit(operator_client, "Create a new customer named Maple Roofing")
+        t_b = _submit(operator_client, "Create a new customer named Maple Roofing and a job")
         assert _decide(operator_client, _pending(operator_client, t_b), "approve").status_code == 200
-        assert _to_status(operator_client, t_b, "VERIFYING")["status"] == "VERIFYING"
+        assert _decide(operator_client, _pending(operator_client, t_b), "approve").status_code == 200
         t = _run_to_terminal(operator_client, t_b, timeout=120)
         assert t["status"] == "FAILED" and t["failure_reason"] == "VERIFICATION_FAILED", t
     finally:
-        kill.start("mock-verify")
-        kill.wait_running("mock-verify")
-    rep = owner("SELECT overall FROM verification_reports WHERE task_id = %s", [t_b])
+        mock_api.clear_fault("visible_after_attempt")
+    rep = owner("SELECT overall, checks FROM verification_reports WHERE task_id = %s", [t_b])
     assert len(rep) == 1 and rep[0]["overall"] == "fail", rep
+    checks_b = rep[0]["checks"]
+    checks_b = json.loads(checks_b) if isinstance(checks_b, str) else checks_b
+    job_b = [c for c in checks_b if c["check"] == "description_equals"]
+    assert job_b and [a["outcome"] for a in job_b[0]["attempts"]] == ["not_found"] * 3, (
+        f"the budget was never spent to the last attempt: {job_b}"
+    )
 
     # (c) the truth changed around the approved action: mismatch, flagged, exactly one approval row
     sp.use("NEW")
@@ -479,7 +565,8 @@ def test_a28_record_created_before_the_window_is_not_counted(
         assert _to_status(operator_client, task_id, "VERIFYING")["status"] == "VERIFYING"
         rec = owner("SELECT record_id FROM task_records WHERE task_id = %s AND kind = 'customer'", [task_id])
         assert len(rec) == 1, rec
-        assert mock_api.set_created_at("customer", int(rec[0]["record_id"]), datetime.now(UTC) - timedelta(minutes=10)).status_code == 200
+        # the mock's test-only write routes answer 204 (same convention as force_finalize/reset)
+        assert mock_api.set_created_at("customer", int(rec[0]["record_id"]), datetime.now(UTC) - timedelta(minutes=10)).status_code < 300
     finally:
         kill.start("verifier")
         kill.wait_running("verifier")
