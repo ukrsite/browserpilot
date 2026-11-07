@@ -294,11 +294,8 @@ def test_cancel_during_in_flight_execute(operator_client: httpx.Client, sqlx, sp
     assert "outcome_unknown" in states, states
     assert _status(sqlx, task_id) == "CANCELLED"
     review = _row(sqlx, task_id, "needs_operator_review")["needs_operator_review"]
-    if not review:
-        pytest.xfail(
-            "production: backend/src/browserpilot/orchestrator/agent_loop.py:1121-1124 — _fail_running returns "
-            "before writing needs_operator_review when the guarded fail cannot move an already-terminal (CANCELLED) row"
-        )
+    # _fail_running's guard-fail branch now flags the already-terminal row through
+    # tasks_repo.orch_flag_review + a task.flagged_for_review audit event (TC-14.10 expectation).
     assert review is True
     tap.clear_rules()
 
