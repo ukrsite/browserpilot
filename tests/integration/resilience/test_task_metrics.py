@@ -708,18 +708,28 @@ def test_metrics_fields_match_values_derived_from_the_rows(
     )
 
     def check(task_id: str, *, expect_verified: bool) -> None:
-        # the mirror lands at the terminal transition itself (finish/fail paths) or the moment the agent
+        # The mirror lands at the terminal transition itself (finish/fail paths) or the moment the agent
         # loop leaves a parked approval that ended otherwise (reject/expire/cancel) -- within a poll
-        # cycle of the decision. Bound the wait; a missing mirror is the product bug, not a slow pass.
-        deadline = time.monotonic() + 15.0
+        # cycle of the decision. Its duration_seconds, though, predates finished_at for SUCCEEDED (the
+        # last write happens at the VERIFYING transition) and for tasks the loop never finished, and the
+        # documented convergence path is the janitor's terminal sweep (recovery.py ->
+        # orch_terminal_metrics_stale, JANITOR_SECONDS=30 default). Wait through one sweep: a mirror that
+        # never lands or never re-stamps is the product bug, not a slow pass.
+        deadline = time.monotonic() + 45.0
         while True:
             row = one(
                 "SELECT metrics AS m, relogin_used, started_at, finished_at FROM tasks WHERE id = %s", task_id
             )
             m = row["m"]
-            if all(k in m for k in keys):
+            dur = one(
+                "SELECT EXTRACT(EPOCH FROM (COALESCE(finished_at, now()) - started_at)) AS d FROM tasks WHERE id = %s",
+                task_id,
+            )["d"]
+            if all(k in m for k in keys) and abs(float(m["duration_seconds"]) - float(dur)) <= 1.0:
                 break
-            assert time.monotonic() < deadline, f"metrics mirror never landed for {task_id}: {m}"
+            assert time.monotonic() < deadline, (
+                f"metrics mirror never landed/converged for {task_id}: {m} vs dur {dur}"
+            )
             time.sleep(0.5)
         detail = _get(operator_client, task_id)
         assert detail["metrics"] == m, "the API metrics and the tasks.metrics mirror diverged"
