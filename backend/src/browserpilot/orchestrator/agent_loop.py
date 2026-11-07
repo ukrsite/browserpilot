@@ -545,8 +545,12 @@ class AgentRunner:
         if not valid:
             # the invalid step IS the failure that advanced the consecutive counter (agent_loop.py:538-539),
             # so it owns the class the cap will report (TC-3.5b): a run that mixes app 5xx with invalid
-            # proposals ends CONSECUTIVE_FAILURES_EXCEEDED, only an all-app streak ends MOCK_APP_ERROR.
-            run.last_error_class = "validation"
+            # proposals ends CONSECUTIVE_FAILURES_EXCEEDED, only an app-attributed streak ends MOCK_APP_ERROR.
+            # Exception (TC-18.8, "MOCK_APP beats CONSECUTIVE"): after a connection-level app failure the app
+            # is DOWN, so every ref-based proposal is invalid for the same app reason -- those failures stay
+            # app-attributed. A 5xx page still renders, so a stale ref there is the provider's own miss.
+            if run.last_error_class != "app_unreachable":
+                run.last_error_class = "validation"
             run.recent.append(
                 {"seq": seq, "action": stored, "validation": "invalid", "errors": errors}
             )

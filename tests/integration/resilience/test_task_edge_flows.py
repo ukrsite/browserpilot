@@ -923,14 +923,35 @@ def test_silent_drop_invoice_verifier_catches(operator_client: httpx.Client, sql
 
 @pytest.mark.flt
 @pytest.mark.tc("TC-18.8")
-def test_mock_app_down_is_mock_app_error(operator_client: httpx.Client, sqlx, sp, kill) -> None:
+def test_mock_app_down_is_mock_app_error(
+    operator_client: httpx.Client, sqlx, sp, kill, barriers
+) -> None:
     """TC-18.8: mock-app goes down mid-run: connection-level failures classify app_unreachable -- an app_
-    class -- so the capped run ends MOCK_APP_ERROR, never INFRASTRUCTURE_UNAVAILABLE."""
-    sp.use("NEW")
+    class -- so the capped run ends MOCK_APP_ERROR, never INFRASTRUCTURE_UNAVAILABLE.
+    The run is parked at a provider-call barrier just before its first post-login navigation and the
+    container is stopped only while it sits there, so "down mid-task" is constructed, not raced: the
+    first failure after release is the parked navigation itself (no step can be in flight at stop time,
+    the fake parks between the previous step's result commit and this step's dispatch), its app_unreachable
+    class is then owned by every ref-based proposal that follows -- the app cannot serve a snapshot to
+    resolve them against -- and the consecutive cap terminalizes MOCK_APP_ERROR (beats CONSECUTIVE, QA
+    18.8). A bare stop mid-execution instead lands the kill on whatever step happens to be running, whose
+    timeout-classed failure makes the following invalid steps provider-attributed and the run ends
+    CONSECUTIVE_FAILURES_EXCEEDED -- correct TC-3.5b behaviour, but not what this test asserts."""
+    barriers.reset("tc188")
+    sp.custom(
+        {"name": "t-188", "extract_params": EXTRACT_CUSTOMER, "steps": [
+            *LOGIN_STEPS,
+            {**CUSTOMER_FORM[0], "barrier": "tc188"},
+            *CUSTOMER_FORM[1:],
+            FINISH,
+        ]},
+        name="tc188",
+    )
     tid = _submit(operator_client)
-    _wait(operator_client, tid, {"RUNNING", "AWAITING_APPROVAL"}, timeout=120)
+    barriers.wait("tc188", timeout=120)  # parked between steps: the app is still up, nothing in flight
     kill.stop("mock-app")
     try:
+        barriers.go("tc188")
         t = _drive(operator_client, tid, timeout=480)
         assert t["status"] == "FAILED" and t["failure_reason"] == "MOCK_APP_ERROR", t
     finally:

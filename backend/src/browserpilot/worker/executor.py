@@ -554,6 +554,14 @@ class Executor:
                     f"navigation blocked by the network guard: {ctx.guard.blocked[-1]}",
                     "blocked",
                 ) from exc
+            if isinstance(exc, PlaywrightTimeout):
+                # The contract classifies a navigation timeout to the profile origin as app_unreachable
+                # (api_contracts: "connection refused/reset OR navigation timeout to the profile origin") --
+                # the url just passed the allowlist, so a load that never completes is the application not
+                # answering. Element/wait-condition timeouts keep the plain "timeout" class in _classify.
+                raise ExecError(
+                    "app_unreachable", "the application did not respond (navigation timeout)"
+                ) from exc
             raise
         if len(ctx.guard.blocked) > before and not self._on_allowed_page(ctx):
             raise ExecError("navigation_blocked", "navigation left the allowed area", "blocked")
