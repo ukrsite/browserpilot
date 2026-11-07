@@ -30,25 +30,36 @@ PARAMS: dict[str, Any] = {
 }
 
 
-def script(barrier_step: int | None = None, barrier: str | None = None, faults: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def script(barrier_step: int | None = None, barrier: str | None = None, faults: list[dict[str, Any]] | None = None, customer: str = "Gamma Roofing") -> dict[str, Any]:
     """login(2 fill + click) -> open form -> fill -> CLICK(sensitive) -> navigate -> finish.
 
     A ``barrier`` on step ``barrier_step`` parks the provider call that PROPOSES that step: the
     crash lands after step barrier_step-1's result commit and before this step's dispatch.
+    ``customer`` names the gated create: every phase that lets its click COMMIT uses a distinct name,
+    because the gated-submit policy refuses a customer create once the name exists (domain/policy.py,
+    "customer creation requires a lookup with zero matches") -- sharing one name across phases makes
+    later proposals die at validation with no approval row (TC-12.12's replay phase is the one place
+    the collision IS the contract, so it deliberately reuses its t1 name).
     """
     steps: list[dict[str, Any]] = [
         {"emit": {"type": "fill", "target": {"role": "textbox", "name": "Username"}, "value_ref": "mock_app_username"}},
         {"emit": {"type": "fill", "target": {"role": "textbox", "name": "Password"}, "value_ref": "mock_app_password"}},
         {"emit": {"type": "click", "target": {"role": "button", "name": "Log in"}}},
         {"emit": {"type": "navigate", "url": "http://mock-app:8081/app/customers/new"}},
-        {"emit": {"type": "fill", "target": {"role": "textbox", "name": "Name"}, "text": "Gamma Roofing"}},
+        {"emit": {"type": "fill", "target": {"role": "textbox", "name": "Name"}, "text": customer}},
         {"emit": {"type": "click", "target": {"role": "button", "name": "Create customer"}, "rationale": "sensitive submit"}},
         {"emit": {"type": "navigate", "url": "http://mock-app:8081/app/customers"}},
-        {"emit": {"type": "finish", "outcome": "completed", "summary": "Created customer Gamma Roofing."}},
+        {"emit": {"type": "finish", "outcome": "completed", "summary": f"Created customer {customer}."}},
     ]
     if barrier_step is not None and barrier is not None:
         steps[barrier_step]["barrier"] = barrier
-    return {"name": "s7b-st23", "extract_params": PARAMS, "steps": steps, "faults": faults or []}
+    return {"name": "s7b-st23", "extract_params": {**PARAMS, "customer": {"name": customer}}, "steps": steps, "faults": faults or []}
+
+
+def submit_customer(client: httpx.Client, name: str) -> str:
+    """submit() with the instruction naming the same customer the script extracts (the scripted
+    extraction answers from the script, but keeping the two aligned keeps task rows self-describing)."""
+    return submit(client, f"Create a new customer named {name}")
 
 
 def _csrf(client: httpx.Client) -> dict[str, str]:
@@ -98,14 +109,40 @@ def approve_pending(client: httpx.Client, task_id: str, timeout: float = 120) ->
     raise AssertionError(f"no pending approval appeared for {task_id}")
 
 
+def approve_or_terminal(client: httpx.Client, sqlx: Any, task_id: str, timeout: float = 240) -> None:
+    """Replay of an already-satisfied intent: its gated click is either approvable (fresh) or refused
+    up-front by the zero-matches precondition (domain/policy.py -- the refusal IS the double-create
+    guard) -- so neither waiting for an approval alone nor for terminal alone is honest. Approve what
+    is offered; accept the terminal that arrives without one."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        items = client.get("/api/approvals", params={"task_id": task_id}).json()["items"]
+        pend = [a for a in items if a["status"] == "pending"]
+        if pend:
+            r = client.post(
+                f"/api/approvals/{pend[0]['id']}/decision",
+                json={"decision": "approve", "payload_hash": pend[0]["payload_hash"]},
+                headers=_csrf(client),
+            )
+            assert r.status_code == 200, r.text
+            return
+        if trow(sqlx, task_id)["status"] in TERMINAL:
+            return
+        time.sleep(0.3)
+    raise AssertionError(f"neither an approval nor a terminal state for {task_id}; last={trow(sqlx, task_id)}")
+
+
 def tap_executes(tap: Any, task_id: str) -> list[dict[str, Any]]:
     return [e for e in tap.records() if e["method"] == "POST" and f"/v1/contexts/{task_id}/execute" in e["path"]]
 
 
-def crash_at(barriers: Any, kill: Any, name: str) -> None:
+def crash_at(barriers: Any, kill: Any, name: str, count: Any = None) -> Any:
     """Wait for the parked barrier, arm the hard-exit, nudge the poll loop, wait for the process to
-    be gone, then bring it back so startup_recovery runs."""
+    be gone, clear the markers (the restarted process must run free), then bring it back so
+    startup_recovery runs. ``count`` (when given) is sampled AT THE PARK POINT and returned -- the
+    baseline later no-more-executes assertions compare against."""
     barriers.wait(name)
+    base = count() if count is not None else None
     barriers.kill_at(name)
     barriers.go(name)
     deadline = time.monotonic() + 40
@@ -113,8 +150,12 @@ def crash_at(barriers: Any, kill: Any, name: str) -> None:
         if not kill.running("orchestrator"):
             break
         time.sleep(0.2)
+    else:
+        raise AssertionError(f"process never exited at barrier {name!r}")
+    barriers.reset(name)
     kill.start("orchestrator")
     kill.wait_running("orchestrator")
+    return base
 
 
 # ------------------------------------------------------------------------------------------- tests
@@ -130,22 +171,33 @@ def test_crash_point_matrix_never_duplicates_the_sensitive_action(sp, barriers, 
 
     # (i) barrier parks the provider call proposing the sensitive click: nothing dispatched yet.
     barriers.reset("TC-12.5i")
-    sp.custom(script(5, "TC-12.5i"), name="tc125i")
-    t1 = submit(operator_client)
-    crash_at(barriers, kill, "TC-12.5i")
+    sp.custom(script(5, "TC-12.5i", customer="Gamma One"), name="tc125i")
+    t1 = submit_customer(operator_client, "Gamma One")
+    e1 = crash_at(barriers, kill, "TC-12.5i", count=lambda: len(tap_executes(tap, t1)))
     row1 = wait_terminal(sqlx, t1)
     assert row1["failure_reason"] == "WORKER_INTERRUPTED" and row1["needs_operator_review"]
-    assert not any(s["action_type"] == "click" and s["state"] in {"dispatched", "succeeded"} for s in steps_of(sqlx, t1))
+    # "nothing dispatched" means the GATED click, identified through its approval row (policy makes the
+    # gated submit the only approval-bearing step; the login click is not approval-bearing and has run
+    # legitimately before the park). Parked at the click's PROPOSAL, its step row may not even exist.
+    gated = sqlx("owner")(
+        "SELECT s.state FROM task_steps s JOIN approvals a ON a.step_id = s.id WHERE s.task_id = %s", [t1]
+    )
+    assert not any(s["state"] in {"dispatched", "succeeded"} for s in gated), gated
     assert sqlx("owner")("SELECT 1 FROM approvals WHERE task_id = %s AND consumed_at IS NOT NULL", [t1]) == []
-    assert not tap_executes(tap, t1)
+    # the gated click executed zero times: the run died parked at its PROPOSAL, so post-crash counts
+    # exactly what the pre-click steps had already executed at the park point
+    assert len(tap_executes(tap, t1)) == e1
     c1 = mock_api.counts()["customers"]
 
     # (ii) crash while the execute is in flight: TAP holds the click, docker kill lands mid-call.
     tap.clear()
     barriers.reset("TC-12.5ii")
-    sp.custom(script(4, "TC-12.5ii"), name="tc125ii")  # park one proposal EARLIER: arm TAP before release
-    t2 = submit(operator_client)
+    sp.custom(script(4, "TC-12.5ii", customer="Gamma Two"), name="tc125ii")  # park one proposal EARLIER: arm TAP before release
+    t2 = submit_customer(operator_client, "Gamma Two")
     barriers.wait("TC-12.5ii")
+    # parked at the step-4 PROPOSAL: after release, fill(4) executes and the gated click executes
+    # once -- exactly e2 + 2 attempts, never a second one after the SIGKILL
+    e2 = len(tap_executes(tap, t2))
     tap.inject(f"/v1/contexts/{t2}/execute", "delay", delay_ms=6000)
     barriers.go("TC-12.5ii")
     approve_pending(operator_client, t2)  # released approval -> dispatch -> delayed execute
@@ -157,19 +209,29 @@ def test_crash_point_matrix_never_duplicates_the_sensitive_action(sp, barriers, 
     )
     kill.start("orchestrator")
     kill.wait_running("orchestrator")
-    time.sleep(7.0)  # the worker's held click completes at +6 s, after the orchestrator already died
-    st2 = [s for s in steps_of(sqlx, t2) if s["action_type"] == "click"]
-    assert st2 and st2[-1]["state"] in {"outcome_unknown", "succeeded"}
+    # the held click lands at +6 s (worker side) and the dispatched step flips from the owning
+    # heartbeat beat (lease TTL + beat interval) -- no fixed sleep covers both, and a stalled
+    # mid-dispatch task poisons every later stack restart with replay churn, so poll: step
+    # flipped AND task terminal.
+    st2: list[dict[str, Any]] = []
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        st2 = [s for s in steps_of(sqlx, t2) if s["action_type"] == "click"]
+        if st2 and st2[-1]["state"] in {"outcome_unknown", "succeeded"} and trow(sqlx, t2)["status"] in TERMINAL:
+            break
+        time.sleep(0.5)
+    assert st2 and st2[-1]["state"] in {"outcome_unknown", "succeeded"}, (st2, trow(sqlx, t2))
     assert trow(sqlx, t2)["status"] in TERMINAL
     c2 = mock_api.counts()["customers"]
     assert c2 - c1 <= 1
-    assert len(tap_executes(tap, t2)) <= 1
+    assert len(tap_executes(tap, t2)) == e2 + 2
     tap.clear()
 
     # (iii) crash after the click's result commit (barrier on the NEXT step's proposal).
     barriers.reset("TC-12.5iii")
-    sp.custom(script(6, "TC-12.5iii"), name="tc125iii")
-    t3 = submit(operator_client)
+    sp.custom(script(6, "TC-12.5iii", customer="Gamma Three"), name="tc125iii")
+    t3 = submit_customer(operator_client, "Gamma Three")
+    approve_pending(operator_client, t3)  # the click must commit BEFORE the step-6 park is reachable
     crash_at(barriers, kill, "TC-12.5iii")
     row3 = wait_terminal(sqlx, t3)
     assert row3["failure_reason"] == "WORKER_INTERRUPTED"
@@ -193,12 +255,13 @@ def test_sensitive_timeout_unknown_outcome_record_may_exist_but_never_in_the_db(
     exist in the mock app but NO task_records row, and there is no second submit."""
     barriers.reset("TC-12.6")
     name = "tc126"
-    sp.custom(script(5, "TC-12.6"), name=name)
+    sp.custom(script(5, "TC-12.6", customer="Gamma Four"), name=name)
     sp.use(name, WORKER_TIMEOUT_SECONDS="3")
     tap.clear()
     before = mock_api.counts()["customers"]
-    tid = submit(operator_client)
+    tid = submit_customer(operator_client, "Gamma Four")
     barriers.wait("TC-12.6")
+    e_base = len(tap_executes(tap, tid))  # the gated click adds exactly one attempt over the parked baseline
     tap.inject(f"/v1/contexts/{tid}/execute", "delay", delay_ms=12000)
     barriers.go("TC-12.6")
     approve_pending(operator_client, tid)
@@ -208,7 +271,7 @@ def test_sensitive_timeout_unknown_outcome_record_may_exist_but_never_in_the_db(
     assert row["failure_reason"] == "WORKER_INTERRUPTED" and row["needs_operator_review"]
     assert sqlx("owner")("SELECT count(*) AS n FROM task_records WHERE task_id = %s", [tid])[0]["n"] == 0
     time.sleep(12.0)  # the held click lands AFTER the timeout -- and still nothing is retried
-    assert len(tap_executes(tap, tid)) == 1
+    assert len(tap_executes(tap, tid)) == e_base + 1
     assert mock_api.counts()["customers"] - before <= 1
     tap.clear()
 
@@ -218,14 +281,14 @@ def test_crash_during_param_extraction_never_continues_with_empty_params(sp, bar
     """The provider parks inside the extraction call; the process dies there. After restart the task
     either re-extracts (params present) or fails -- it must NEVER advance with null params."""
     barriers.reset("TC-12.11")
-    sp.custom(script(faults=[{"at_call": 1, "purpose": "param_extraction", "barrier": "TC-12.11"}]), name="tc1211")
-    tid = submit(operator_client)
+    sp.custom(script(faults=[{"at_call": 1, "purpose": "param_extraction", "barrier": "TC-12.11"}], customer="Gamma Five"), name="tc1211")
+    tid = submit_customer(operator_client, "Gamma Five")
+    crash_at(barriers, kill, "TC-12.11")
+    # intake re-runs the extraction on the restarted process and parks at the same scripted barrier;
+    # releasing it lets the task advance with the RE-EXTRACTED params (TC-12.11: never empty ones)
     barriers.wait("TC-12.11")
-    barriers.kill_at("TC-12.11")
     barriers.go("TC-12.11")
-    barriers.reset("TC-12.11")  # clear the exit marker so a re-extraction after restart can pass through
-    kill.start("orchestrator")
-    kill.wait_running("orchestrator")
+    approve_pending(operator_client, tid)  # the run proceeds to its one gated click
     row = wait_terminal(sqlx, tid)
     assert row["status"] in TERMINAL
     advanced_without_params = sqlx("owner")(
@@ -244,15 +307,17 @@ def test_replay_after_crash_creates_at_most_one_record_per_kind(sp, barriers, ki
     kind; the crash replay never double-creates inside one task."""
     tap.clear()
     barriers.reset("TC-12.12")
-    sp.custom(script(6, "TC-12.12"), name="tc1212")
-    t1 = submit(operator_client)
+    sp.custom(script(6, "TC-12.12", customer="Gamma Seven"), name="tc1212")
+    t1 = submit_customer(operator_client, "Gamma Seven")
+    approve_pending(operator_client, t1)  # the click must COMMIT before the step-6 park exists to crash at
     crash_at(barriers, kill, "TC-12.12")
     wait_terminal(sqlx, t1)
     n1 = sqlx("owner")("SELECT kind, count(*) AS n FROM task_records WHERE task_id = %s GROUP BY kind", [t1])
     assert all(r["n"] <= 1 for r in n1)
 
-    t2 = submit(operator_client)  # same instruction, same script (crash-cleared barrier dir: replay runs free)
-    approve_pending(operator_client, t2)
+    sp.custom(script(customer="Gamma Seven"), name="tc1212replay")  # the same intent -- the name collision IS the double-create guard
+    t2 = submit_customer(operator_client, "Gamma Seven")
+    approve_or_terminal(operator_client, sqlx, t2)
     wait_terminal(sqlx, t2, timeout=240)
     per_kind = sqlx("owner")(
         "SELECT task_id, kind, count(*) AS n FROM task_records WHERE task_id IN (%s, %s) GROUP BY task_id, kind",
@@ -267,8 +332,8 @@ def test_killed_run_never_produces_new_steps_after_restart(sp, barriers, kill, s
     """After the crash-restart the dead run is frozen: no new steps, no new model.calls for it,
     across several scheduler/intake beats."""
     barriers.reset("TC-12.19")
-    sp.custom(script(5, "TC-12.19"), name="tc1219")
-    tid = submit(operator_client)
+    sp.custom(script(5, "TC-12.19", customer="Gamma Eight"), name="tc1219")
+    tid = submit_customer(operator_client, "Gamma Eight")
     crash_at(barriers, kill, "TC-12.19")
     row = wait_terminal(sqlx, tid)
     assert row["failure_reason"] == "WORKER_INTERRUPTED"
@@ -283,10 +348,10 @@ def test_killed_run_never_produces_new_steps_after_restart(sp, barriers, kill, s
 def test_mock_reset_requires_force_and_a_forced_reset_fails_verification_cleanly(kill, sqlx, sp, operator_client, mock_api):
     """While a run is live an unforced mock reset is refused (409); a forced reset mid-VERIFYING
     fails the task cleanly, never succeeds, and the counts return to the seed baseline."""
-    sp.custom(script(), name="tc249")
+    sp.custom(script(customer="Gamma Nine"), name="tc249")
     kill.stop("verifier")  # park the task in VERIFYING after finish
     before = mock_api.counts()["customers"]
-    tid = submit(operator_client)
+    tid = submit_customer(operator_client, "Gamma Nine")
     approve_pending(operator_client, tid)
     deadline = time.monotonic() + 150
     while time.monotonic() < deadline:
