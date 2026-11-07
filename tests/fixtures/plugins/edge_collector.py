@@ -51,6 +51,12 @@ def _edge_capture(request: pytest.FixtureRequest) -> Iterator[None]:
         yield
         return
     stack: Stack = request.getfixturevalue("stack")
+    if not isinstance(stack, Stack):
+        # smoke modules (tests/worker, tests/mock_app) bind the name `stack` to their own
+        # module-local mock-app Stack -- a private postgres container, not the compose stack,
+        # and with no DB-role keys in .env. No transition edges ride it; skip silently.
+        yield
+        return
     yield
     for attempt in range(3):  # tolerate a service a KILL-test is mid-restart through (kill.py teardown first)
         try:
