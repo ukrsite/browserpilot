@@ -6,7 +6,7 @@
 <form method="post" action="/app/jobs/new">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <label for="customer_id">Customer</label>
-  <select id="customer_id" name="customer_id" required>
+  <select id="customer_id" name="customer_id">
     <option value="">Select a customer</option>
     {% for c in customers %}<option value="{{ c.id }}"{% if values.customer_id == c.id|string %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
   </select>
