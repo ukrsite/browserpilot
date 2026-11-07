@@ -14,7 +14,9 @@ silently swallow the task. Three mechanisms carry that contract:
   and mock_app flip to "fail" together -- and likewise for a stale verifier heartbeat (TC-26.3, TC-26.6);
 * the marking predicate is strict ``>``: age exactly at threshold does NOT mark, 1 ms past it does. Proven
   against the repo's own SQL in a single owner transaction (``now()`` is constant inside it) with the janitor
-  parked, so no race can blur the equality edge (TC-26.6).
+  parked, so no race can blur the equality edge (TC-26.6). The ``/ready`` staleness gate carries the same
+  ``age <= 30`` edge: proven the same way, in the transaction that ages the heartbeat row, evaluated with
+  health.py's own SQL shape (TC-26.6).
 
 Dates are steered through CLK and owner SQL whose ``now()`` cannot drift mid-statement, never by sleeping on
 the boundary; cadences through sp.use env knobs (the compose test override passes BP_ORCH_VERIFY_OVERDUE_SECONDS
@@ -41,7 +43,6 @@ NEW_INVOICE = "Create a new customer Beta Heating, a job boiler repair for that 
 NEW_CUSTOMER = "Create a new customer named Beta Heating"
 STALE = 30.0  # api/routers/health.py _STALE_SECONDS
 OVERDUE_DEFAULT = 120.0  # BP_ORCH_VERIFY_OVERDUE_SECONDS shipped default (docker-compose.yml)
-INSIDE = 29.6  # boundary probe landing: just inside, with >=0.4s of slack for the HTTP read
 
 
 # --------------------------------------------------------------------------------------------- helpers
@@ -209,9 +210,13 @@ def test_stalled_verification_is_marked_once_and_a_live_verifier_completes_it(
         kill.wait_running("verifier")
 
     assert _run_to_terminal(operator_client, task_id)["status"] == "SUCCEEDED"
-    # the mark is history: it stays after success (the run WAS slow); the verdict is now the report's
+    # QA TC-26.5 verbatim: "verification_overdue reads false once not VERIFYING; verification_overdue_at
+    # stays recorded" -- the API field is a live verdict (routers/tasks.py gates it on status == VERIFYING),
+    # the COLUMN is the history that the run was slow. Both halves asserted.
     t3 = _get(operator_client, task_id)
-    assert t3["verification_overdue"] is True, "the overdue marker is permanent, not a live verdict"
+    assert t3["verification_overdue"] is False, "TC-26.5: the API flag reads false once the run completed"
+    kept = owner("SELECT verification_overdue_at IS NOT NULL AS kept FROM tasks WHERE id = %s", [task_id])[0]
+    assert kept["kept"], "verification_overdue_at stays recorded after completion -- the marker is history"
     rep = owner("SELECT overall FROM verification_reports WHERE task_id = %s", [task_id])
     assert len(rep) == 1 and rep[0]["overall"] == "pass", rep
     assert mock_api.counts()["invoices"] >= 1
@@ -262,20 +267,47 @@ def test_dead_verifier_goes_not_ready_and_claims_nothing(
 
 
 @pytest.mark.tc("TC-26.6")
-def test_ready_staleness_boundary_is_exactly_30_seconds(operator_client: httpx.Client, sqlx, kill, api_probe) -> None:
-    """Both heartbeat sources flip at the same 30 s line, and the flip is isolated to its own checks:
-    just-inside reads ok, past it reads fail, a live neighbour stays green. Dead sources age monotonically
-    and the rows are placed at exactly ``INSIDE`` seconds inside one UPDATE, so the boundary carries no race."""
+def test_ready_staleness_boundary_is_exactly_30_seconds(
+    operator_client: httpx.Client, sqlx, stack, kill, api_probe
+) -> None:
+    """Both heartbeat sources flip at the same 30 s line, and the flip is isolated to its own checks. The
+    equality edge QA demands (age exactly STALE fresh, 1 ms past stale) is evaluated in the SAME transaction
+    that ages the row -- ``now()`` is constant there -- against health.py's own SQL shape, because a row
+    aged at wall-clock time is older than written by the time an HTTP /ready answers (the docker-exec probe
+    round-trip alone eats any fixed slack). The HTTP probes then carry a margin derived from a measured
+    warm probe and assert the live flip: just-inside reads ok, past it reads fail, a live neighbour is not
+    punished."""
+    t0 = time.monotonic()
     code, checks, _ = _ready(api_probe)
+    latency = time.monotonic() - t0
     assert code == 200 and all(v == "ok" for v in checks.values()), checks  # healthy baseline
+    inside = STALE - max(1.5, 8.0 * latency)  # fresh side: a single probe cannot span this margin
+
+    def freshness(table: str, where: str, age: float) -> bool:
+        stmts = [
+            _to_dollar(
+                f"UPDATE public.{table} SET beat_at = now() - make_interval(secs => %s) WHERE {where}",  # noqa: S608
+                [age],
+            ),
+            _to_dollar(
+                f"SELECT (EXTRACT(EPOCH FROM (now() - beat_at)) <= {STALE}) AS fresh"  # noqa: S608
+                f" FROM public.{table} WHERE {where}",
+                [],
+            ),
+        ]
+        return bool(_sqlx_run(stack, "owner", stmts)[-1]["fresh"])
+
+    for tbl, pred in (("orchestrator_status", "id = 1"), ("service_heartbeats", "service = 'verifier'")):
+        assert freshness(tbl, pred, STALE) is True, f"{tbl}: age exactly {STALE} s must read fresh"
+        assert freshness(tbl, pred, STALE + 0.001) is False, f"{tbl}: 1 ms past {STALE} s must read stale"
 
     # -- orchestrator row: while dead it never re-beats; the verifier (alive, 2 s cadence) stays green
     kill.stop("orchestrator")
     try:
-        assert _set_age(sqlx, "orchestrator_status", "id = 1", INSIDE) == 1
+        assert _set_age(sqlx, "orchestrator_status", "id = 1", inside) == 1
         code, checks, _ = _ready(api_probe)
-        assert code == 200 and checks["provider_config"] == "ok", checks  # 29.6 s: still inside
-        assert _age_more(sqlx, "orchestrator_status", "id = 1", STALE + 1.0 - INSIDE) == 1
+        assert code == 200 and checks["provider_config"] == "ok", checks
+        assert _age_more(sqlx, "orchestrator_status", "id = 1", STALE + 1.0 - inside) == 1
         code, checks, status = _ready(api_probe)
         assert code == 503 and status == "not_ready", checks
         for k in ("provider_config", "browser_worker", "mock_app"):
@@ -288,10 +320,10 @@ def test_ready_staleness_boundary_is_exactly_30_seconds(operator_client: httpx.C
     # -- verifier heartbeat: same line, other check
     kill.stop("verifier")
     try:
-        assert _set_age(sqlx, "service_heartbeats", "service = 'verifier'", INSIDE) == 1
+        assert _set_age(sqlx, "service_heartbeats", "service = 'verifier'", inside) == 1
         code, checks, _ = _ready(api_probe)
         assert code == 200 and checks["verifier"] == "ok", checks
-        assert _age_more(sqlx, "service_heartbeats", "service = 'verifier'", STALE + 1.0 - INSIDE) == 1
+        assert _age_more(sqlx, "service_heartbeats", "service = 'verifier'", STALE + 1.0 - inside) == 1
         code, checks, _ = _ready(api_probe)
         assert code == 503 and checks["verifier"] == "fail", checks
         assert checks["postgres"] == "ok", "the other checks keep answering -- no blanket failure"
