@@ -17,10 +17,10 @@ by the unit-level table tests TC-F.1/F.2 (owned S3) -- nothing here pretends oth
 
 TC-F.6 re-runs every F.3 construction 20 times and demands an identical code each round -- the constructions
 are barrier-parked or structurally deterministic (the scripted provider replays its step list identically),
-so every round terminalizes at the same loop top with the same state. The single known code-vs-QA divergence
-(the mixed-run 11-vs-12 pair) is documented in ``_MOCK_APP_5XX_REASON`` and xfail(strict=False)'d to spec
-exactly like the precedents in tests/integration/resilience/test_task_edge_flows.py; its F.6 rounds still
-require the same code every round, which the code guarantees regardless of the divergence.
+so every round terminalizes at the same loop top with the same state. The mixed-run 11-vs-12 pair follows
+QA exactly: the invalid step that advances the consecutive-failure counter owns the error class, so the
+run terminalizes CONSECUTIVE_FAILURES_EXCEEDED (agent_loop fix, see _round_mixed) -- there is no known
+code-vs-QA divergence left in this file.
 
 TC-A.30 is the AC-level aggregate of this battery: it is marked on the canonical F.3 tests and the F.6 test.
 TC-A.23's remaining member halves are tagged on their canonical implementations in
@@ -39,7 +39,6 @@ import pytest
 
 from tests.fixtures.plugins.scripts import CUSTOM_DIR
 from tests.integration.resilience.test_task_edge_flows import (
-    _MOCK_APP_5XX_REASON,
     CUSTOMER_FORM,
     EXTRACT_CUSTOMER,
     FINISH,
@@ -95,7 +94,7 @@ SPHE = _sp("fpre-he", [*LOGIN_STEPS, _JOBS, _JOBS, _b(_JOBS, "fpre-he6"), _JOBS,
 SPE = _sp("fpre-e", [*LOGIN_STEPS, *[_NAV] * 34, STALE_CLICK, STALE_CLICK, STALE_CLICK, FINISH])
 # SPEB: identical shape but parked AT step 40's proposal -- the 17.10 (a)-1 construction arms TIME there.
 SPEB = _sp("fpre-eb", [*LOGIN_STEPS, *[_NAV] * 34, STALE_CLICK, STALE_CLICK, _b(STALE_CLICK, "fpre-e40"), FINISH])
-# SPX: jobs 5xx [4], stale [5], stale [6] -- the mixed 11-vs-12 pair (see _MOCK_APP_5XX_REASON).
+# SPX: jobs 5xx [4], stale [5], stale [6] -- the mixed 11-vs-12 pair.
 SPX = _sp("fpre-x", [*LOGIN_STEPS, _JOBS, STALE_CLICK, _b(STALE_CLICK, "fpre-x5")])
 # SPP: parks AWAITING_APPROVAL on the sensitive customer submit [6]; finish completed [7].
 SPP = _sp("fpre-p", [*LOGIN_STEPS, *CUSTOMER_FORM, FINISH])
@@ -370,9 +369,9 @@ def _round_all_5xx(client: httpx.Client, barriers: Any, mock_api: Any) -> tuple[
 
 
 def _round_mixed(client: httpx.Client, barriers: Any, mock_api: Any) -> tuple[str, str]:
-    """11 over 12, mixed run -- QA expects CONSECUTIVE_FAILURES_EXCEEDED; an invalid step leaves
-    last_error_class on the app class (see _MOCK_APP_5XX_REASON), so the code says MOCK_APP_ERROR. The
-    canonical assert is xfail'd to spec; F.6 still requires the identical code every round -- guaranteed."""
+    """11 over 12, mixed run -- QA expects CONSECUTIVE_FAILURES_EXCEEDED and the code delivers it: the
+    executed 5xx sets the app class at step 4, but the invalid step that carries the counter to its limit
+    owns the class (validation), so 12 wins over 11. Identical code every round (F.6) -- guaranteed."""
     tid = _submit(client, NEW_CUSTOMER)
     assert mock_api.set_fault("http_5xx", path_prefix="/app/jobs/new", status=502).status_code == 200
     try:
@@ -552,9 +551,8 @@ def test_f3_mock_app_beats_consecutive_all_5xx(operator_client: httpx.Client, sq
 
 
 @pytest.mark.tc("TC-F.3", "TC-A.30")
-@pytest.mark.xfail(strict=False, reason=_MOCK_APP_5XX_REASON)
 def test_f3_mixed_run_consecutive(operator_client: httpx.Client, sqlx, sp, barriers, mock_api) -> None:
-    """11 over 12, mixed run -- QA assigns CONSECUTIVE_FAILURES_EXCEEDED; see _MOCK_APP_5XX_REASON."""
+    """11 over 12, mixed run -- QA assigns CONSECUTIVE_FAILURES_EXCEEDED."""
     _mk(sp, sqlx, "fpre-x", SPX, JANITOR_SECONDS="1")
     _tid, code = _round_mixed(operator_client, barriers, mock_api)
     assert code == "CONSECUTIVE_FAILURES_EXCEEDED", code
@@ -642,7 +640,7 @@ def test_f6_twenty_repeats_identical_code(operator_client: httpx.Client, sqlx, s
     _f6(operator_client, sqlx, "all-5xx", "MOCK_APP_ERROR",
         lambda b: _round_all_5xx(operator_client, barriers, mock_api))
     _mk(sp, sqlx, "fpre-x", SPX, JANITOR_SECONDS="1")
-    _f6(operator_client, sqlx, "mixed", "MOCK_APP_ERROR",
+    _f6(operator_client, sqlx, "mixed", "CONSECUTIVE_FAILURES_EXCEEDED",
         lambda b: _round_mixed(operator_client, barriers, mock_api))
     _mk(sp, sqlx, "fpre-e", SPE, JANITOR_SECONDS="1")
     _f6(operator_client, sqlx, "step40-vs-consec", "STEP_LIMIT_EXCEEDED",

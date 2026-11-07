@@ -37,7 +37,11 @@ LOGIN_STEPS = [
     {"emit": {"type": "click", "target": {"role": "button", "name": "Log in"}}},
 ]
 NAV_JOBS = {"emit": {"type": "navigate", "url": "http://mock-app:8081/app/jobs/new", "rationale": "open new-job form"}}
-WAIT = {"emit": {"type": "wait_for", "condition": {"kind": "load_idle"}, "timeout_ms": 100, "rationale": "idle loop"}}
+# 1500ms, not 100ms: Playwright's networkidle needs a 500 ms quiet window, so the FIRST waits after a
+# navigation could never pass a 100 ms timeout -- three guaranteed failures tripped the consecutive cap
+# (3) before the page was ever seen idle. The loop's intent is cheap VALID steps; idle resolves instantly
+# once reached, so this adds ~0.5 s to the whole run, not per step.
+WAIT = {"emit": {"type": "wait_for", "condition": {"kind": "load_idle"}, "timeout_ms": 1500, "rationale": "idle loop"}}
 STALE_CLICK = {"emit": {"type": "click", "target": "s0e99", "rationale": "stale reference"}}
 
 

@@ -122,6 +122,19 @@ def dispatch_audits(sqlx: Any, task_id: str) -> int:
     )[0]["n"]
 
 
+def baseline(tap: Any, sqlx: Any, task_id: str) -> tuple[int, int]:
+    """Counts AT THE PARK POINT (plan S7b, QA "zero clicks / nothing executes" reading).
+
+    A script parks at the provider call that proposes the gated click, so by then the run has
+    legitimately dispatched every NON-gated step: the login click already wrote one
+    action.dispatched with action_type='click', and five step executes plus the system's
+    open_login_page navigate (agent_loop._initial_snapshot, the context starts on about:blank)
+    already reached the worker. The QA promise is about the gated action AFTER the fence point,
+    so the assertions compare against this baseline: a fenced-off dispatch adds NOTHING.
+    """
+    return execute_count(tap, task_id), dispatch_audits(sqlx, task_id)
+
+
 # ------------------------------------------------------------------------------------------- tests
 
 
@@ -138,12 +151,12 @@ def test_expired_lease_blocks_dispatch_and_execution(sp, barriers, kill, sqlx, t
     before = mock_api.counts()["customers"]
     tid = submit(operator_client)
     barriers.wait("TC-12.4")
+    e_before, n_before = baseline(tap, sqlx, tid)
     clock.shift_task(tid, 60.0, columns=("lease_expires_at",))
-    n_before = dispatch_audits(sqlx, tid)
     barriers.go("TC-12.4")
     time.sleep(2.0)
     assert dispatch_audits(sqlx, tid) == n_before  # no action.dispatched for the click
-    assert execute_count(tap, tid) == 0  # nothing executed
+    assert execute_count(tap, tid) == e_before  # nothing executed after the fence point
     assert mock_api.counts()["customers"] == before
     row = wait_terminal(sqlx, tid)  # janitor: fail_expired_runs
     assert row["failure_reason"] == "WORKER_INTERRUPTED" and row["needs_operator_review"]
@@ -161,11 +174,12 @@ def test_stolen_ownership_refuses_double_dispatch(sp, barriers, sqlx, tap, opera
     before = mock_api.counts()["customers"]
     tid = submit(operator_client)
     barriers.wait("TC-14.12")
+    e_before, n_before = baseline(tap, sqlx, tid)
     sqlx("owner")("UPDATE tasks SET lease_owner = 'intruder-instance' WHERE id = %s", [tid])
     barriers.go("TC-14.12")
     time.sleep(2.0)
-    assert dispatch_audits(sqlx, tid) == 0
-    assert execute_count(tap, tid) == 0
+    assert dispatch_audits(sqlx, tid) == n_before  # the click was never dispatched by anyone
+    assert execute_count(tap, tid) == e_before
     assert mock_api.counts()["customers"] == before
     row = wait_terminal(sqlx, tid)
     assert row["failure_reason"] == "WORKER_INTERRUPTED"
@@ -183,13 +197,14 @@ def test_cancel_during_dispatch_window_executes_nothing(sp, barriers, sqlx, tap,
     before = mock_api.counts()["customers"]
     tid = submit(operator_client)
     barriers.wait("TC-12.14")
+    e_before, n_before = baseline(tap, sqlx, tid)
     r = operator_client.post(f"/api/tasks/{tid}/cancel", json={}, headers=_csrf(operator_client))
     assert r.status_code == 200, r.text
     wait_status(sqlx, tid, "CANCELLED")
     barriers.go("TC-12.14")
     time.sleep(2.0)
-    assert dispatch_audits(sqlx, tid) == 0
-    assert execute_count(tap, tid) == 0
+    assert dispatch_audits(sqlx, tid) == n_before
+    assert execute_count(tap, tid) == e_before
     assert mock_api.counts()["customers"] == before
     assert trow(sqlx, tid)["status"] == "CANCELLED"
 
@@ -206,6 +221,7 @@ def test_sigstop_past_lease_fails_the_fence_on_resume(sp, barriers, stack, sqlx,
     before = mock_api.counts()["customers"]
     tid = submit(operator_client)
     barriers.wait("TC-12.10")
+    e_before, n_before = baseline(tap, sqlx, tid)
     stack.run("kill", "-s", "SIGSTOP", "orchestrator")
     try:
         clock.shift_task(tid, 30.0, columns=("lease_expires_at",))
@@ -213,8 +229,8 @@ def test_sigstop_past_lease_fails_the_fence_on_resume(sp, barriers, stack, sqlx,
         stack.run("kill", "-s", "SIGCONT", "orchestrator")
         barriers.go("TC-12.10")
         row = wait_terminal(sqlx, tid)
-        assert dispatch_audits(sqlx, tid) == 0
-        assert execute_count(tap, tid) == 0
+        assert dispatch_audits(sqlx, tid) == n_before
+        assert execute_count(tap, tid) == e_before
         assert mock_api.counts()["customers"] == before
         assert row["failure_reason"] == "WORKER_INTERRUPTED" and row["needs_operator_review"]
     finally:
@@ -228,7 +244,10 @@ def test_decided_not_consumed_window_cancel_and_lease_expiry(sp, barriers, kill,
     (b) expiring its lease there ends it FAILED/WORKER_INTERRUPTED, consumed_at NULL, zero executes.
     A sibling task's own consume in the same window proves consumption is per-approval-row."""
     sp.custom(script(), name="tc620")
-    sp.use("tc620", POLL_SECONDS="5", JANITOR_SECONDS="3", LEASE_TTL_SECONDS="10")
+    # TTL strictly above HEARTBEAT_SECONDS (10): with TTL == beat cadence a healthy run's own heartbeat would
+    # hit the strict `lease_expires_at > now()` guard exactly at expiry and stop renewing -- phase-locked
+    # self-failure of sibling run (c). (b) ages the lease explicitly, so the value carries no test intent.
+    sp.use("tc620", POLL_SECONDS="5", JANITOR_SECONDS="3", LEASE_TTL_SECONDS="20")
     tap.clear()
     start = mock_api.counts()["customers"]
 
@@ -236,22 +255,24 @@ def test_decided_not_consumed_window_cancel_and_lease_expiry(sp, barriers, kill,
     ta = submit(operator_client)
     approve(operator_client, ta)
     appr_a = wait_decided_not_consumed(sqlx, ta)
+    e_a = execute_count(tap, ta)  # the pre-approval steps ran; the gated click must add nothing
     r = operator_client.post(f"/api/tasks/{ta}/cancel", json={}, headers=_csrf(operator_client))
     assert r.status_code == 200, r.text
     wait_status(sqlx, ta, "CANCELLED")
     time.sleep(1.5)  # the old 1 s poll would dispatch here; POLL_SECONDS=5 gives the cancel the race
     assert sqlx("owner")("SELECT consumed_at IS NULL AS free FROM approvals WHERE id = %s", [appr_a])[0]["free"]
-    assert execute_count(tap, ta) == 0
+    assert execute_count(tap, ta) == e_a
 
     # (b) lease expiry inside the same window
     tb = submit(operator_client)
     approve(operator_client, tb)
     appr_b = wait_decided_not_consumed(sqlx, tb)
+    e_b = execute_count(tap, tb)
     clock.shift_task(tb, 60.0, columns=("lease_expires_at",))
     row = wait_terminal(sqlx, tb)
     assert row["failure_reason"] == "WORKER_INTERRUPTED"
     assert sqlx("owner")("SELECT consumed_at IS NULL AS free FROM approvals WHERE id = %s", [appr_b])[0]["free"]
-    assert execute_count(tap, tb) == 0
+    assert execute_count(tap, tb) == e_b
 
     # a sibling run completes normally in the same window, consuming exactly its own approval
     tc = submit(operator_client)
@@ -277,6 +298,7 @@ def test_execute_timeout_and_drop_are_never_retried_after_dispatch(sp, barriers,
     # timeout variant: the request is forwarded late (the click may land), but never a second time
     t1 = submit(operator_client)
     barriers.wait("TC-6.21t")
+    e1 = execute_count(tap, t1)  # the gated click may add exactly one attempt at +1 over the parked baseline
     tap.inject(f"/v1/contexts/{t1}/execute", "delay", delay_ms=9000)
     barriers.go("TC-6.21t")
     approve(operator_client, t1)
@@ -284,9 +306,9 @@ def test_execute_timeout_and_drop_are_never_retried_after_dispatch(sp, barriers,
     assert row["failure_reason"] == "WORKER_INTERRUPTED" and row["needs_operator_review"]
     st = sqlx("owner")("SELECT state FROM task_steps WHERE task_id = %s AND action_type = 'click'", [t1])
     assert st[-1]["state"] == "outcome_unknown"
-    assert execute_count(tap, t1) <= 1
+    assert execute_count(tap, t1) <= e1 + 1
     time.sleep(9.5)  # the delayed forward lands; counts stay bounded
-    assert execute_count(tap, t1) == 1
+    assert execute_count(tap, t1) == e1 + 1
     assert mock_api.counts()["customers"] - before <= 1
     # the step's report line still carries its approved payload: the approval row is decided and its
     # hash is recorded on the step (what the UI renders), untouched by the unknown outcome
@@ -304,11 +326,12 @@ def test_execute_timeout_and_drop_are_never_retried_after_dispatch(sp, barriers,
     tap.clear_rules()
     t2 = submit(operator_client)
     barriers.wait("TC-6.21d")
+    e2 = execute_count(tap, t2)
     tap.inject(f"/v1/contexts/{t2}/execute", "drop", hold_s=8)
     barriers.go("TC-6.21d")
     approve(operator_client, t2)
     row2 = wait_terminal(sqlx, t2)
     assert row2["failure_reason"] == "WORKER_INTERRUPTED"
-    assert execute_count(tap, t2) <= 1
+    assert execute_count(tap, t2) <= e2 + 1
     assert mock_api.counts()["customers"] - before <= 1
     tap.clear()

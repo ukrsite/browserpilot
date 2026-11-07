@@ -18,8 +18,18 @@ pytestmark = pytest.mark.db
 def test_cancel_each_terminal_state(SQLX: Any, client: httpx.AsyncClient, scn):  # noqa: N803
     as_role(SQLX, client)
     csrf = (SQLX.arun(client.get("/api/auth/session"))).json()["csrf_token"]
+    cancel_count = (
+        "SELECT count(*) FROM audit_events WHERE task_id = $1 AND event_type = 'task.cancel_requested'"
+    )
     for state, reason in (("SUCCEEDED", None), ("FAILED", "PLAN_EXHAUSTED"), ("CANCELLED", None)):
         t = scn.task(state=state)
+        # The cancel path that made a CANCELLED task terminal legitimately left exactly one
+        # task.cancel_requested event (TC-14.11's pin); the other two states never saw one.
+        # What TC-14.6 claims about the REJECTED POST is that it changes nothing -- so the
+        # count is snapshotted across the request, not pinned to zero (a ==0 here would fail
+        # on the fixture's own faithful cancel event, not on any product behaviour).
+        n_before = SQLX.val("bp_owner", cancel_count, t.id)
+        assert n_before == (1 if state == "CANCELLED" else 0), (state, n_before)
         r = SQLX.arun(
             client.post(
                 f"/api/tasks/{t.id}/cancel", headers={"Origin": ORIGIN, "X-CSRF-Token": csrf}
@@ -29,13 +39,7 @@ def test_cancel_each_terminal_state(SQLX: Any, client: httpx.AsyncClient, scn): 
         err = assert_envelope(r, "TASK_ALREADY_TERMINAL", 409)
         assert err["reason_code"] == reason, (state, err)
         assert t.status == state
-        # exactly one cancel-related event exists per task, and none of them is a cancel transition
-        n_cancel = SQLX.val(
-            "bp_owner",
-            "SELECT count(*) FROM audit_events WHERE task_id = $1 AND event_type = 'task.cancel_requested'",
-            t.id,
-        )
-        assert n_cancel == 0, (state, n_cancel)
+        assert SQLX.val("bp_owner", cancel_count, t.id) == n_before, (state, t.id)
 
 
 @pytest.mark.tc("TC-14.8")

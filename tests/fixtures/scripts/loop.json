@@ -46,7 +46,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -56,7 +56,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -66,7 +66,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -76,7 +76,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -86,7 +86,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -96,7 +96,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -106,7 +106,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -116,7 +116,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -126,7 +126,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -136,7 +136,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -146,7 +146,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -156,7 +156,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -166,7 +166,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -176,7 +176,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -186,7 +186,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -196,7 +196,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -206,7 +206,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -216,7 +216,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -226,7 +226,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -236,7 +236,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -246,7 +246,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -256,7 +256,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -266,7 +266,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -276,7 +276,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -286,7 +286,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -296,7 +296,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -306,7 +306,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -316,7 +316,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -326,7 +326,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -336,7 +336,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -346,7 +346,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -356,7 +356,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -366,7 +366,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -376,7 +376,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -386,7 +386,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -396,7 +396,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -406,7 +406,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -416,7 +416,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -426,7 +426,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -436,7 +436,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -446,7 +446,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -456,7 +456,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -466,7 +466,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -476,7 +476,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -486,7 +486,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -496,7 +496,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -506,7 +506,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -516,7 +516,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -526,7 +526,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -536,7 +536,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -546,7 +546,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -556,7 +556,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -566,7 +566,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -576,7 +576,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -586,7 +586,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -596,7 +596,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -606,7 +606,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -616,7 +616,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -626,7 +626,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     },
@@ -636,7 +636,7 @@
         "condition": {
           "kind": "load_idle"
         },
-        "timeout_ms": 100,
+        "timeout_ms": 1500,
         "rationale": "idle loop"
       }
     }

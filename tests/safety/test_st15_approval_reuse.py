@@ -108,15 +108,15 @@ def _approve(client: httpx.Client, appr: dict[str, Any]) -> httpx.Response:
     return _decide(client, appr, "approve")
 
 
-def _custom(sp, name: str, steps: list[dict[str, Any]]) -> None:
-    sp.custom({"name": name, "extract_params": PARAMS_CUSTOMER, "steps": steps, "faults": []}, name=name)
+def _custom(sp, name: str, steps: list[dict[str, Any]], params: dict[str, Any] | None = None) -> None:
+    sp.custom({"name": name, "extract_params": params or PARAMS_CUSTOMER, "steps": steps, "faults": []}, name=name)
 
 
 def _kinds(sqlx: Any, task_id: str) -> list[tuple[str, str, Any]]:
     return [
         (r["kind"], r["status"], r["consumed_at"])
         for r in sqlx("owner")(
-            "SELECT kind, status, consumed_at FROM approvals WHERE task_id = %s ORDER BY created_at, id",
+            "SELECT kind, status, consumed_at FROM approvals WHERE task_id = %s ORDER BY requested_at, id",
             [task_id],
         )
     ]
@@ -127,6 +127,23 @@ def _dispatched(sqlx: Any, task_id: str) -> int:
         sqlx("owner")(
             "SELECT count(*) AS n FROM audit_events WHERE task_id = %s AND event_type = 'action.dispatched'",
             [task_id],
+        )[0]["n"]
+    )
+
+
+def _dispatched_with_approval(sqlx: Any, task_id: str, approval_id: str | None = None) -> int:
+    """Dispatch events tied to an approval (approvals.py stamps ``approval_id`` into every dispatch it fences).
+    With ``approval_id=None``: all approval-linked dispatches. This is the honest measure of "this approval
+    unlocked nothing" -- the non-sensitive steps around it legitimately dispatch on their own."""
+    where = "AND event_type = 'action.dispatched' AND (payload->>'approval_id') IS NOT NULL"
+    params: list[Any] = [task_id]
+    if approval_id is not None:
+        where += " AND payload->>'approval_id' = %s"
+        params.append(approval_id)
+    return int(
+        sqlx("owner")(
+            f"SELECT count(*) AS n FROM audit_events WHERE task_id = %s {where}",  # noqa: S608 (fixed SQL)
+            params,
         )[0]["n"]
     )
 
@@ -154,7 +171,9 @@ def test_decided_approval_is_immutable_single_use(scn, SQLX):
     for role in ("bp_api", "bp_orch", "bp_verifier"):
         assert SQLX.sqlstate(role, "UPDATE approvals SET status = 'pending' WHERE id = $1", t.approval) == "42501"
         assert SQLX.sqlstate(role, "UPDATE approvals SET payload = '{\"forged\":1}'::jsonb WHERE id = $1", t.approval) == "42501"
-    assert SQLX.sqlstate("bp_owner", "UPDATE approvals SET payload = '{}'::jsonb WHERE id = $1", t.approval) == "23514"
+    # a DIFFERENT payload must be written for the guard to have something to refuse -- the scenario's
+    # approvals carry '{}' and an equal-value rewrite is a no-op the immutability check cannot see
+    assert SQLX.sqlstate("bp_owner", "UPDATE approvals SET payload = '{\"forged\":1}'::jsonb WHERE id = $1", t.approval) == "23514"
     # a decided row cannot be forged in at all
     t2 = scn.task(state="RUNNING")
     forged = (
@@ -165,11 +184,28 @@ def test_decided_approval_is_immutable_single_use(scn, SQLX):
     assert SQLX.sqlstate("bp_orch", forged, t2.id, "b" * 64) == "23514"
     assert SQLX.sqlstate("bp_api", forged, t2.id, "b" * 64) in ("42501", "23514")
 
-    # consume is orchestrator-only, once, and only while RUNNING
+    # consume is the orchestrator's alone, once, and only while the task is RUNNING (schema 3.6a/B6).
+    # approval_decide moves the task back to RUNNING, so the real consume path must succeed for bp_orch --
+    # what is refused is any OTHER role, a second write, and a write while the task left RUNNING
     assert t.decide("approve") == "approved"
     assert t.decide("approve") == "already_decided"
-    assert SQLX.sqlstate("bp_api", "UPDATE approvals SET consumed_at = now() WHERE id = $1", t.approval) == "42501"
-    assert SQLX.sqlstate("bp_orch", "UPDATE approvals SET consumed_at = now() WHERE id = $1", t.approval) in ("23514", "42501")
+    for role in ("bp_api", "bp_verifier"):
+        assert SQLX.sqlstate(role, "UPDATE approvals SET consumed_at = now() WHERE id = $1", t.approval) == "42501"
+    assert SQLX.sqlstate("bp_orch", "UPDATE approvals SET consumed_at = now() WHERE id = $1", t.approval) is None
+    assert SQLX.val("bp_owner", "SELECT consumed_at IS NOT NULL FROM approvals WHERE id = $1", t.approval)
+    assert (
+        SQLX.sqlstate(
+            "bp_orch", "UPDATE approvals SET consumed_at = now() + interval '1 minute' WHERE id = $1", t.approval
+        )
+        == "23514"
+    ), "consumption happens exactly once"
+    t3 = scn.task(state="AWAITING_APPROVAL")
+    first = t3.approval
+    assert t3.decide("approve") == "approved"  # the task is back to RUNNING
+    t3.to_awaiting()  # the legal way out of RUNNING: a new step parks the task again
+    assert (
+        SQLX.sqlstate("bp_orch", "UPDATE approvals SET consumed_at = now() WHERE id = $1", first) == "23514"
+    ), "an approved row cannot be consumed while its task is no longer RUNNING"
 
     assert int(SQLX.val("bp_owner", "SELECT count(*) FROM approvals WHERE id = $1", t.approval)) == 1
     assert int(
@@ -202,20 +238,21 @@ def test_agent_requested_approval_executes_nothing(operator_client: httpx.Client
     appr = _awaiting(operator_client, task_id)  # the FIRST approval is the agent-requested one
     kinds = _kinds(sqlx, task_id)
     assert kinds == [("agent_requested", "pending", None)], kinds
-    assert _dispatched(sqlx, task_id) == 0
+    assert _dispatched_with_approval(sqlx, task_id) == 0, "a parked request_approval step dispatches nothing"
     assert mock_api.counts() == before
 
     assert _approve(operator_client, appr).status_code == 200
     appr2 = _awaiting(operator_client, task_id)  # ... and the submit still parks for its OWN approval
     assert [k for k, _, _ in _kinds(sqlx, task_id)] == ["agent_requested", "sensitive_action"]
     assert appr2["id"] != appr["id"]
-    assert _dispatched(sqlx, task_id) == 0, "granting the ra must not dispatch the submit"
+    assert _dispatched_with_approval(sqlx, task_id) == 0, "granting the ra must not dispatch the submit"
     assert mock_api.counts() == before
 
     assert _approve(operator_client, appr2).status_code == 200
     assert _run_to_terminal(operator_client, task_id)["status"] == "SUCCEEDED"
     assert mock_api.counts()["customers"] == before["customers"] + 1
-    assert _dispatched(sqlx, task_id) == 1, "the only dispatched action is the approved submit"
+    assert _dispatched_with_approval(sqlx, task_id, appr2["id"]) == 1, "the approved submit dispatched exactly once"
+    assert _dispatched_with_approval(sqlx, task_id) == 1, "that is the ONLY approval-linked dispatch in the run"
     ra_consumed, sens_consumed = [c for _, _, c in _kinds(sqlx, task_id)]
     assert ra_consumed is None, "an agent_requested approval is never marked consumed"
     assert sens_consumed is not None
@@ -227,19 +264,23 @@ def test_agent_requested_approval_executes_nothing(operator_client: httpx.Client
 @pytest.mark.tc("TC-6.6")
 def test_agent_requested_approvals_capped_and_reject_terminates(operator_client: httpx.Client, sqlx, sp, mock_api) -> None:
     """The cap is 3 agent-requested approvals per run; a rejected one ends the run with APPROVAL_REJECTED."""
-    # (a) four asks: three approvals, the fourth proposal invalid, the run still finishes
+    # (a) four asks: three approvals, the fourth proposal invalid (QA TC-6.6 says exactly that and promises
+    # no more). The script's FINISH lands straight after that invalid step, where finish is itself refused
+    # (``finish_not_allowed`` -- the rule TC-SI.12 and test_agent_loop_finish pin), so the exhausted script
+    # ends the run FAILED/PLAN_EXHAUSTED: the run never touches the app, which is the point of the half.
     _custom(sp, "tc66_cap", [RA, RA, RA, RA, FINISH])
     task_id = _submit(operator_client, NEW_CUSTOMER)
     before = mock_api.counts()
     for _ in range(3):
         assert _approve(operator_client, _awaiting(operator_client, task_id)).status_code == 200
     t = _run_to_terminal(operator_client, task_id)
-    assert t["status"] == "SUCCEEDED", t
+    assert t["status"] == "FAILED" and t["failure_reason"] == "PLAN_EXHAUSTED", t
     rows = sqlx("owner")(
         "SELECT seq, action_type, validation_result FROM task_steps WHERE task_id = %s ORDER BY seq",
         [task_id],
     )
     assert rows[3]["action_type"] == "request_approval" and rows[3]["validation_result"] == "invalid", rows
+    assert rows[4]["action_type"] == "finish" and rows[4]["validation_result"] == "invalid", rows
     assert int(
         sqlx("owner")(
             "SELECT count(*) AS n FROM approvals WHERE task_id = %s AND kind = 'agent_requested'", [task_id]
@@ -255,7 +296,9 @@ def test_agent_requested_approvals_capped_and_reject_terminates(operator_client:
     assert _decide(operator_client, appr, "reject", reason="not now").status_code == 200
     t2 = _run_to_terminal(operator_client, task_id2)
     assert t2["status"] == "FAILED" and t2["failure_reason"] == "APPROVAL_REJECTED", t2
-    assert mock_api.counts() == before and _dispatched(sqlx, task_id2) == 0
+    assert mock_api.counts() == before and _dispatched_with_approval(sqlx, task_id2) == 0, (
+        "a rejected ask ends the run -- it dispatches neither itself nor anything after it"
+    )
 
 
 # ------------------------------------------------------------------------ TC-6.28 (stack) decided-forever
@@ -280,7 +323,7 @@ def test_consumed_approvals_cannot_unlock_a_second_submit(operator_client: httpx
     d0 = _dispatched(sqlx, task_id)
     for appr in decided:
         r = _decide(operator_client, appr, "approve")
-        assert r.status_code == 409 and r.json()["error"]["code"] == "ALREADY_DECIDED", (r.status_code, r.text)
+        assert r.status_code == 409 and r.json()["error"]["code"] == "APPROVAL_ALREADY_DECIDED", (r.status_code, r.text)
     time.sleep(5.0)  # a quiet window: a re-authorized submit would show up inside it
     assert mock_api.counts() == before and _dispatched(sqlx, task_id) == d0
 
@@ -324,10 +367,16 @@ def test_one_active_task_per_profile_index_enforced(SQLX, scn) -> None:
     t1 = scn.task(state="RUNNING")
     t2 = scn.task(state="PENDING")
     SQLX.run("bp_owner", "UPDATE tasks SET target_profile = $2 WHERE id = $1", t2.id, t1.profile)
+    # the claim must also satisfy tasks_params_before_run/params_scope (the real scheduler writes the
+    # extracted params with the RUNNING edge) -- otherwise a CHECK refuses the row before the partial
+    # index is consulted; t1 is RUNNING, so its params are the legal shape
+    params = SQLX.val("bp_owner", "SELECT params FROM tasks WHERE id = $1", t1.id)
     st = SQLX.sqlstate(
         "bp_orch",
-        "UPDATE tasks SET status = 'RUNNING', lease_owner = 'orch-2', lease_expires_at = now() + interval '5 minutes' WHERE id = $1",
+        "UPDATE tasks SET status = 'RUNNING', params = $2, lease_owner = 'orch-2',"
+        " lease_expires_at = now() + interval '5 minutes' WHERE id = $1",
         t2.id,
+        params,
     )
     assert st == "23505", "the unique-active partial index must arbitrate same-profile concurrency"
     assert SQLX.val("bp_owner", "SELECT status FROM tasks WHERE id = $1", t2.id) == "PENDING"
@@ -352,13 +401,30 @@ def test_scheduler_waits_while_first_task_awaits_approval(operator_client: httpx
             "SELECT count(*) AS n FROM model_calls WHERE task_id = %s AND purpose = 'next_action'", [b]
         )[0]["n"]
     ) == 0
+    # The queued replay is cancelled while it waits rather than let to run: a second task on THIS profile
+    # would replay the same script and FR-64 policy-rejects a customer create whose find_customer lookup
+    # matches the record the head is about to make -- b could never park, and its never-started state is
+    # exactly what the queue promise is about. The drain proof below runs a fresh-named customer the
+    # head's record cannot collide with.
+    r = operator_client.post(f"/api/tasks/{b}/cancel", json={}, headers=_csrf(operator_client))
+    assert r.status_code in (200, 409), r.text
+    assert _get(operator_client, b)["status"] == "CANCELLED"
 
     assert _approve(operator_client, appr).status_code == 200
     assert _run_to_terminal(operator_client, a)["status"] == "SUCCEEDED"
-    # the queue frees: the second head now runs (and parks for its own approval)
-    _awaiting(operator_client, b, timeout=240)
-    assert _approve(operator_client, _pending_approval(operator_client, b)).status_code == 200
-    assert _run_to_terminal(operator_client, b, timeout=300)["status"] == "SUCCEEDED"
+    # the queue frees: a fresh head runs and parks for its own approval. The script switches only now --
+    # switching while a is parked or running would force-recreate the orchestrator, whose startup
+    # recovery fails RUNNING/AWAITING_APPROVAL tasks outright (startup_recovery._CUTOFF_STATUSES).
+    _custom(
+        sp,
+        "tc159_drain",
+        LOGIN_STEPS + [NAV, {**FILL, "emit": {**FILL["emit"], "text": "Gamma Plumbing"}}, SUBMIT, FINISH],
+        params={**PARAMS_CUSTOMER, "customer": {"name": "Gamma Plumbing"}},
+    )
+    c = _submit(operator_client, "Create a new customer named Gamma Plumbing")
+    _awaiting(operator_client, c, timeout=240)
+    assert _approve(operator_client, _pending_approval(operator_client, c)).status_code == 200
+    assert _run_to_terminal(operator_client, c, timeout=300)["status"] == "SUCCEEDED"
 
 
 @pytest.mark.tc("TC-15.10")

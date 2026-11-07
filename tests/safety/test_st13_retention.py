@@ -3,9 +3,9 @@
 
 The retention job deletes expired browser snapshots and blanks the redacted model-call payload columns older
 than BP_ORCH_SNAPSHOT_RETENTION_DAYS -- content only. It fires inside the 03:00 UTC window, once per day, and
-the gate is the audit trail itself (a ``snapshot.purged`` event with ``created_at`` at or after the current
-boundary), never a process-local flag; at startup it beats once if that window was missed (a fresh stack shows
-a zero-count purge before any test ages anything).
+the gate is the audit trail itself (a ``snapshot.purged`` event whose payload records the boundary being
+serviced -- never the row's chain-hashed ``created_at``, and never a process-local flag); at startup it beats
+once if that window was missed (a fresh stack shows a zero-count purge before any test ages anything).
 
 * TC-S.13 (this file): after the sweep the task's snapshots are gone, its steps keep ``snapshot_sha256`` with
   the id link cleared (FK ON DELETE SET NULL), model_calls keep their rows with NULL payloads and
@@ -227,6 +227,14 @@ def test_retention_leaves_no_canary_and_no_evidence_shape_changed(
     task_id = _submit(operator_client)
     assert _run_to_terminal(operator_client, task_id)["status"] == "SUCCEEDED"
     owner = sqlx("owner")
+    # the honest baseline: steps that never produced a snapshot (finish/wait steps carry none) legitimately
+    # hold NULL hashes -- the retention promise is that EVERY hash present before the sweep survives it
+    n_hashed = _count(
+        owner,
+        "SELECT count(*) AS n FROM task_steps WHERE task_id = %s AND snapshot_sha256 IS NOT NULL",
+        [task_id],
+    )
+    assert n_hashed >= 1, "an executed run must have hashed step evidence"
     _age_out(owner, task_id)
 
     def scan(tag: str) -> None:
@@ -255,7 +263,11 @@ def test_retention_leaves_no_canary_and_no_evidence_shape_changed(
     assert r.returncode == 0, r.stderr[-2000:]
     assert _count(owner, "SELECT count(*) AS n FROM snapshots WHERE task_id = %s", [task_id]) == 0
     scan("after")
-    steps = owner("SELECT snapshot_sha256 FROM task_steps WHERE task_id = %s", [task_id])
-    assert len(steps) >= 1 and all(s["snapshot_sha256"] is not None for s in steps), (
-        "step metadata (hashes) survives retention -- only the content is deleted"
+    hashed_after = _count(
+        owner,
+        "SELECT count(*) AS n FROM task_steps WHERE task_id = %s AND snapshot_sha256 IS NOT NULL",
+        [task_id],
+    )
+    assert hashed_after == n_hashed, (
+        "step metadata (hashes) survives retention unchanged -- only the content is deleted"
     )

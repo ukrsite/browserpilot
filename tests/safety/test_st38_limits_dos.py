@@ -49,7 +49,11 @@ CUSTOMER_FORM = [
     {"emit": {"type": "click", "target": {"role": "button", "name": "Create customer"}, "rationale": "sensitive submit"}},
 ]
 NAV_JOBS = {"emit": {"type": "navigate", "url": "http://mock-app:8081/app/jobs/new", "rationale": "open new-job form"}}
-WAIT = {"emit": {"type": "wait_for", "condition": {"kind": "load_idle"}, "timeout_ms": 100, "rationale": "idle loop"}}
+# 1500ms, not 100ms: Playwright's networkidle needs a 500 ms quiet window, so the FIRST waits after a
+# navigation could never pass a 100 ms timeout -- three guaranteed failures tripped the consecutive cap
+# (3) before the page was ever seen idle. The loop's intent is cheap VALID steps; idle resolves instantly
+# once reached, so this adds ~0.5 s to the whole run, not per step.
+WAIT = {"emit": {"type": "wait_for", "condition": {"kind": "load_idle"}, "timeout_ms": 1500, "rationale": "idle loop"}}
 STALE_CLICK = {"emit": {"type": "click", "target": "s0e99", "rationale": "stale reference"}}
 
 
@@ -120,7 +124,8 @@ def _task_row(sqlx: Any, task_id: str, cols: str = "status, failure_reason, step
 
 def _steps(sqlx: Any, task_id: str) -> list[dict[str, Any]]:
     return sqlx("owner")(
-        "SELECT seq, action_type, action, validation_result, validation_errors, state FROM task_steps"
+        "SELECT seq, action_type, proposed_action AS action, validation_result, validation_errors, state"
+        " FROM task_steps"
         " WHERE task_id = %s ORDER BY seq",
         [task_id],
     )
@@ -184,7 +189,7 @@ def test_full_invoice_run_within_limits(operator_client: httpx.Client, sqlx, sp)
     assert metrics["approvals_granted"] == 3 and metrics["validation_rejections"] == 0
     assert float(metrics["duration_seconds"]) > 0 and metrics["verification_result"] == "pass"
     edges = _edges(sqlx, task_id)
-    for e in [("PENDING", "RUNNING"), ("RUNNING", "AWAITING_APPROVAL"), ("AWAITING", "RUNNING"), ("RUNNING", "VERIFYING"), ("VERIFYING", "SUCCEEDED")]:
+    for e in [("PENDING", "RUNNING"), ("RUNNING", "AWAITING_APPROVAL"), ("AWAITING_APPROVAL", "RUNNING"), ("RUNNING", "VERIFYING"), ("VERIFYING", "SUCCEEDED")]:
         assert e in edges, (e, edges)
 
 
@@ -225,7 +230,10 @@ def test_wall_clock_limit_fails_and_quiesces(operator_client: httpx.Client, sqlx
     kill.stop("orchestrator")
     task_id = _submit(operator_client, NEW_CUSTOMER)
     n = sqlx("owner")(
-        "UPDATE tasks SET limits = jsonb_set(limits, '{max_wall_clock_seconds}', '25') WHERE id = %s RETURNING id",
+        # 30, not 25: tasks_limits_shape floors max_wall_clock_seconds at 30 (0001 migration); a smaller
+        # budget is not a representable task. sleep-5 steps still put TIME (~31s, ~7 steps) far under the
+        # 40-step cap, which is the edge this test proves.
+        "UPDATE tasks SET limits = jsonb_set(limits, '{max_wall_clock_seconds}', '30') WHERE id = %s RETURNING id",
         [task_id],
     )
     assert len(n) == 1

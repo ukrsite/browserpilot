@@ -15,13 +15,14 @@ matrix:
 * **error-class precedence** (TC-3/8/18): ``agent_loop._limits_hit`` ends a consecutive-cap hit as
   ``MOCK_APP_ERROR`` iff the last classified error starts with ``app_``, else CONSECUTIVE/INFRA;
   ``http_5xx`` faults, the unrecoverable needles and stale-reference invalid steps are the induction levers.
-  Invalid steps do NOT update ``last_error_class`` (agent_loop.py:483-498), so a 5xx-first mixed run keeps
-  the app class -- the two rows whose QA expectation differs from that are xfail'd to spec.
-* **a known gap**: the worker marks a form-banner rejection (HTTP < 500 and no profile
-  ``unrecoverable_errors`` needle) as a *succeeded* step (worker/executor.py:476-488 -- only >=500, an
-  intervention, or the needle scan fails a step). The rows that expect such submits to count as failures
-  (TC-18.1's "step failed" clause, TC-18.3/18.6 repeated-reject -> CONSECUTIVE, the over-max leg of
-  TC-18.10) are therefore xfail(strict=False), asserted to the QA spec.
+  The step that advances the consecutive counter OWNS the reported class (TC-3.5b): an invalid proposal
+  sets ``last_error_class="validation"`` (it is that failure), an executed failure sets its error class, so
+  a run mixing 5xx with invalid steps caps at CONSECUTIVE_FAILURES_EXCEEDED and only an all-app streak
+  reports MOCK_APP_ERROR.
+* **form rejections** (TC-18.1/18.3/18.6/18.10): a submit the app answers HTTP < 500 on the same form URL
+  with a validation banner is a FAILED ``form_rejected`` step (worker/executor.py ``_record_effect``), and
+  the worker waits for the submit's own response before reading the page (the re-render keeps the URL, so
+  load-state alone can race the old document). The mock app validates job submissions SERVER-side only.
 
 Noted once, here rather than in six places: the scripted provider cannot fabricate an end_turn with
 assistant text or a ``stop_reason="length"`` (TC-8.9(3)/(4) use the nearest reproducible shapes -- an
@@ -116,8 +117,18 @@ def _wait(client: httpx.Client, task_id: str, want: set[str], timeout: float = 3
     raise AssertionError(f"timeout waiting for {want}; last={_get(client, task_id)}")
 
 
-def _drive(client: httpx.Client, task_id: str, timeout: float = 300) -> dict[str, Any]:
-    """Approve every pending approval until the task reaches a terminal state (or the timeout fires)."""
+def _drive(
+    client: httpx.Client,
+    task_id: str,
+    timeout: float = 300,
+    on_approve: Any | None = None,
+) -> dict[str, Any]:
+    """Approve every pending approval until the task reaches a terminal state (or the timeout fires).
+
+    ``on_approve`` runs synchronously with each approval's API item immediately BEFORE the approve
+    decision is posted -- the seam tests use to release a mock-app fault just before the step it
+    should no longer affect is dispatched (TC-18.1's corrected submit).
+    """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         t = _get(client, task_id)
@@ -128,6 +139,8 @@ def _drive(client: httpx.Client, task_id: str, timeout: float = 300) -> dict[str
             pend = [a for a in items if a["status"] == "pending"]
             if pend:
                 a = pend[0]
+                if on_approve is not None:
+                    on_approve(a)
                 r = client.post(
                     f"/api/approvals/{a['id']}/decision",
                     json={"decision": "approve", "payload_hash": a["payload_hash"]},
@@ -201,18 +214,6 @@ def _restore_single_orchestrator(stack, sp, keys: tuple[str, ...]) -> None:
         os.environ.pop(k, None)
     stack.run("up", "-d", "--no-deps", "--force-recreate", "orchestrator")
     sp._dirty = True  # the plugin's config-hash cache must not assume the stock container is still current
-
-
-_MOCK_APP_5XX_REASON = (
-    "agent_loop.py:483-498 -- an invalid (never-executed) step increments consecutive_failures without"
-    " updating last_error_class, so a run mixing an app 5xx with invalid steps keeps the app class and"
-    " _limits_hit (agent_loop.py:343-347) reports MOCK_APP_ERROR, while QA expects CONSECUTIVE_FAILURES_EXCEEDED"
-)
-_BANNER_NOT_FAILED_STEP = (
-    "worker/executor.py:476-488 -- a form-banner rejection (HTTP 200, no unrecoverable needle) is recorded as"
-    " a SUCCEEDED step, so repeated rejected submits never increment consecutive_failures and the QA"
-    " terminal outcome cannot be reached"
-)
 
 
 # --------------------------------------------------------------------------------------------- TC-2.x
@@ -468,7 +469,6 @@ def test_search_5xx_exhausts_to_mock_app_error(operator_client: httpx.Client, sq
 
 
 @pytest.mark.flt
-@pytest.mark.xfail(strict=False, reason=_MOCK_APP_5XX_REASON)
 @pytest.mark.tc("TC-3.5")
 def test_mixed_failures_exhaust_to_consecutive(operator_client: httpx.Client, sqlx, sp, mock_api) -> None:
     """TC-3.5(b): mixed navigation failures -- an app 5xx followed by stale-reference invalid steps -- end
@@ -726,7 +726,6 @@ def test_all_failures_are_app_ends_mock_app_error(operator_client: httpx.Client,
 
 
 @pytest.mark.flt
-@pytest.mark.xfail(strict=False, reason=_MOCK_APP_5XX_REASON)
 @pytest.mark.tc("TC-8.12")
 def test_mixed_5xx_and_invalid(operator_client: httpx.Client, sqlx, sp, mock_api) -> None:
     """TC-8.12(d): two app-5xx failures then an invalid step: the last failure is non-app, so the run ends
@@ -748,8 +747,6 @@ def test_mixed_5xx_and_invalid(operator_client: httpx.Client, sqlx, sp, mock_api
 
 
 @pytest.mark.flt
-@pytest.mark.xfail(strict=False, reason=_BANNER_NOT_FAILED_STEP + "; the correction half of the row (new"
-                    " payload hash, new approval, exactly one job) is fully asserted below")
 @pytest.mark.tc("TC-18.1", "TC-18.2")
 def test_validation_error_job_then_corrected(operator_client: httpx.Client, sqlx, sp, mock_owner, mock_api) -> None:
     """TC-18.1 + TC-18.2: a submit rejected for a missing field fails that step; the agent's corrected
@@ -769,15 +766,33 @@ def test_validation_error_job_then_corrected(operator_client: httpx.Client, sqlx
     ]}, name="tc181")
     mock_api.set_fault("validation_error_job")
     jobs0 = int(mock_owner("SELECT count(*) AS n FROM jobs")[0]["n"])
+    # The fault models the app's field-error rejection of the FIRST submit; the QA row's "corrected
+    # submit ... succeeds" clause needs the fault released before that corrected dispatch is executed
+    # -- faults are read per request and stick while set (mock_app testing/faults.py), so the release
+    # point is the operator approving the second job submit (the new hash / new approval).
+    job_submits = 0
+
+    def release_correction(a: dict[str, Any]) -> None:
+        nonlocal job_submits
+        p = a.get("payload") or {}
+        submits = ((p.get("target") or {}).get("submits")) or {}
+        if p.get("action", {}).get("type") == "click" and submits.get("action_path") == "/app/jobs/new":
+            job_submits += 1
+            if job_submits >= 2:
+                mock_api.clear_fault("validation_error_job")
+
     tid = _submit(operator_client)
-    t = _drive(operator_client, tid)
+    t = _drive(operator_client, tid, on_approve=release_correction)
     assert t["status"] == "SUCCEEDED", t
     fails = sqlx("owner")(
         "SELECT count(*) AS n FROM task_steps WHERE task_id = %s AND execution_result->>'status' = 'failed'",
         [tid],
     )[0]["n"]
     assert int(fails) >= 1, "the rejected submit must leave a failed step (TC-18.1's first clause)"
-    ap = sqlx("owner")("SELECT payload_hash FROM approvals WHERE task_id = %s AND status = 'approved'", [tid])
+    ap = sqlx("owner")(
+        "SELECT action_payload_hash AS payload_hash FROM approvals WHERE task_id = %s AND status = 'approved'",
+        [tid],
+    )
     assert len(ap) >= 3 and len({a["payload_hash"] for a in ap}) == len(ap), "distinct payload hash per approval"
     assert int(mock_owner("SELECT count(*) AS n FROM jobs")[0]["n"]) == jobs0 + 1, "exactly one job"
 
@@ -786,7 +801,10 @@ def _guard_probe(client: httpx.Client, sqlx: Any) -> str:
     """A live task must refuse an application-role write of the intake-only INSUFFICIENT_TASK_DETAILS
     reason -- the DB guard owns that column. Returns the task id for the run half of the row."""
     tid = _submit(client, "Create a job")  # instruction is irrelevant: extraction comes from the script
-    _wait(client, tid, {"RUNNING", "PENDING"}, timeout=60)
+    # RUNNING only: while the row is still PENDING the tasks_guard permits a bp_orch write of the
+    # intake-only INSUFFICIENT_TASK_DETAILS reason (PENDING -> FAILED is a legal edge), so the probe
+    # would race intake and the "guard refuses it" assertion would be decided by scheduling.
+    _wait(client, tid, {"RUNNING"}, timeout=60)
     with pytest.raises(SqlxError):
         sqlx("bp_orch")(
             "UPDATE tasks SET status = 'FAILED', failure_reason = 'INSUFFICIENT_TASK_DETAILS' WHERE id = %s",
@@ -796,8 +814,6 @@ def _guard_probe(client: httpx.Client, sqlx: Any) -> str:
 
 
 @pytest.mark.flt
-@pytest.mark.xfail(strict=False, reason=_BANNER_NOT_FAILED_STEP + "; the DB-guard clause in the body runs"
-                    " first and is asserted unconditionally (it can only be hidden by this xfail, never faked)")
 @pytest.mark.tc("TC-18.3")
 def test_guessed_job_and_intake_only_reason(operator_client: httpx.Client, sqlx, sp, mock_owner) -> None:
     """TC-18.3: three guessed submits on a job form the app keeps rejecting end the run
@@ -866,8 +882,6 @@ def test_email_used_by_seed_no_refind(operator_client: httpx.Client, sqlx, sp, m
 
 
 @pytest.mark.flt
-@pytest.mark.xfail(strict=False, reason=_BANNER_NOT_FAILED_STEP + " (TC-18.6 expects the same three"
-                    " rejected submits to end the run at the consecutive cap)")
 @pytest.mark.tc("TC-18.6")
 def test_recoverable_validation_x3(operator_client: httpx.Client, sqlx, sp, mock_api) -> None:
     """TC-18.6: a validation error the profile does NOT classify as unrecoverable, three times in a row,
@@ -909,14 +923,35 @@ def test_silent_drop_invoice_verifier_catches(operator_client: httpx.Client, sql
 
 @pytest.mark.flt
 @pytest.mark.tc("TC-18.8")
-def test_mock_app_down_is_mock_app_error(operator_client: httpx.Client, sqlx, sp, kill) -> None:
+def test_mock_app_down_is_mock_app_error(
+    operator_client: httpx.Client, sqlx, sp, kill, barriers
+) -> None:
     """TC-18.8: mock-app goes down mid-run: connection-level failures classify app_unreachable -- an app_
-    class -- so the capped run ends MOCK_APP_ERROR, never INFRASTRUCTURE_UNAVAILABLE."""
-    sp.use("NEW")
+    class -- so the capped run ends MOCK_APP_ERROR, never INFRASTRUCTURE_UNAVAILABLE.
+    The run is parked at a provider-call barrier just before its first post-login navigation and the
+    container is stopped only while it sits there, so "down mid-task" is constructed, not raced: the
+    first failure after release is the parked navigation itself (no step can be in flight at stop time,
+    the fake parks between the previous step's result commit and this step's dispatch), its app_unreachable
+    class is then owned by every ref-based proposal that follows -- the app cannot serve a snapshot to
+    resolve them against -- and the consecutive cap terminalizes MOCK_APP_ERROR (beats CONSECUTIVE, QA
+    18.8). A bare stop mid-execution instead lands the kill on whatever step happens to be running, whose
+    timeout-classed failure makes the following invalid steps provider-attributed and the run ends
+    CONSECUTIVE_FAILURES_EXCEEDED -- correct TC-3.5b behaviour, but not what this test asserts."""
+    barriers.reset("tc188")
+    sp.custom(
+        {"name": "t-188", "extract_params": EXTRACT_CUSTOMER, "steps": [
+            *LOGIN_STEPS,
+            {**CUSTOMER_FORM[0], "barrier": "tc188"},
+            *CUSTOMER_FORM[1:],
+            FINISH,
+        ]},
+        name="tc188",
+    )
     tid = _submit(operator_client)
-    _wait(operator_client, tid, {"RUNNING", "AWAITING_APPROVAL"}, timeout=120)
+    barriers.wait("tc188", timeout=120)  # parked between steps: the app is still up, nothing in flight
     kill.stop("mock-app")
     try:
+        barriers.go("tc188")
         t = _drive(operator_client, tid, timeout=480)
         assert t["status"] == "FAILED" and t["failure_reason"] == "MOCK_APP_ERROR", t
     finally:
@@ -949,14 +984,16 @@ def test_max_length_values_stored(operator_client: httpx.Client, sqlx, sp, mock_
 
 
 @pytest.mark.flt
-@pytest.mark.xfail(strict=False, reason=_BANNER_NOT_FAILED_STEP + "; TC-18.10's over-max leg routes the"
-                    " rejected submit through TC-18.3's handling, which needs failed steps to exist")
 @pytest.mark.tc("TC-18.10")
 def test_over_max_rejected_as_183(operator_client: httpx.Client, sqlx, sp, mock_owner) -> None:
     """TC-18.10 (over-max leg): a 201-char name is rejected by the app and handled exactly as TC-18.3 --
     repeated rejection ends the run at the consecutive cap -- and nothing is created."""
     name201 = "N" * 201
-    sp.custom({"name": "t-1810b", "extract_params": {**EXTRACT_CUSTOMER, "customer": {"name": name201}}, "steps": [
+    # Extraction stays legal (the contract caps what intake may accept — api_contracts 4.1); the OVER-max
+    # value reaches the app through the fill step, and the APP rejects it (customers.py 200-char check),
+    # exactly as UC-18-EC2 describes. Putting name201 in extract_params instead would kill the task at
+    # intake with INSUFFICIENT_TASK_DETAILS before the browser ever runs -- a different failure (TC-18.13).
+    sp.custom({"name": "t-1810b", "extract_params": {**EXTRACT_CUSTOMER, "customer": {"name": name201[:200]}}, "steps": [
         *LOGIN_STEPS,
         {"emit": {"type": "navigate", "url": "http://mock-app:8081/app/customers/new"}},
         {"emit": {"type": "fill", "target": {"role": "textbox", "name": "Name"}, "text": name201}},

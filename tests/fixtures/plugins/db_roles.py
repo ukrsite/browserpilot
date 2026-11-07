@@ -557,7 +557,21 @@ class T:
         return self
 
     def to_cancelled(self) -> T:
-        self.s.x.run("bp_api", "UPDATE tasks SET status = 'CANCELLED' WHERE id = $1", self.id)
+        # mirrors the API cancel (routers/tasks.py): the state change is a trail fact, so the fixture that
+        # stands in for the API must write the same two user events -- a bare UPDATE would leave the task
+        # terminal with no terminal edge on the chain (si10 counts exactly those).
+        prev = self.status
+        self.s.x.tx_as(
+            "bp_api",
+            [
+                ("UPDATE tasks SET status = 'CANCELLED' WHERE id = $1", (self.id,)),
+                (
+                    "SELECT audit_append($1, $1, NULL, 'user'::actor_type, 'task.cancel_requested', $2::jsonb, NULL)",
+                    (self.id, {"from": prev}),
+                ),
+                self._audit_state(prev, "CANCELLED", None, actor="user"),
+            ],
+        )
         return self
 
     def into(self, state: str) -> T:

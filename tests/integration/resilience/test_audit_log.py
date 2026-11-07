@@ -112,6 +112,23 @@ def _ts(row: dict[str, Any]) -> datetime:
     return datetime.fromisoformat(row["created_at"])
 
 
+def _shaped_redactions(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The ADVERSARIAL redaction signature: ``redaction.applied`` events whose kind is a secret SHAPE.
+
+    QA TC-13.2's "``redaction.applied`` only in the redaction run" must be read against product reality:
+    the mock dashboard echoes the worker's own credential (``Signed in as <username>``), so the worker
+    sanitizer masks one exact value on EVERY login run and that masking is audited as ``kind=worker_mask``
+    -- which TC-11.13 (test_uc_scans) REQUIRES. The promise that survives faithfully is that no
+    secret-SHAPED redaction (a ``domain.redaction_patterns`` kind such as ``api_key``) ever appears in a
+    run that never handled a shaped secret.
+    """
+    return [
+        r
+        for r in rows
+        if r["event_type"] == "redaction.applied" and str((r.get("payload") or {}).get("kind")) != "worker_mask"
+    ]
+
+
 # --------------------------------------------------------------------------------------------- tests
 
 
@@ -124,8 +141,8 @@ def test_accepted_run_records_every_step_in_order(operator_client: httpx.Client,
     assert _run_to_terminal(operator_client, task_id)["status"] == "SUCCEEDED"
 
     rows = sqlx("owner")(
-        "SELECT seq, event_type, actor, step_id, created_at, task_id FROM audit_events WHERE task_id = %s"
-        " ORDER BY seq",
+        "SELECT seq, event_type, actor, step_id, created_at, task_id, payload FROM audit_events"
+        " WHERE task_id = %s ORDER BY seq",
         [task_id],
     )
     assert rows, "an accepted run wrote no audit events"
@@ -136,6 +153,11 @@ def test_accepted_run_records_every_step_in_order(operator_client: httpx.Client,
     types = [r["event_type"] for r in rows]
     for t in STEP_BEARING:
         for r in rows:
+            # QA TC-13.1: a step ID "where applicable". The open_login_page navigate the loop performs
+            # itself on a fresh about:blank context is a SYSTEM action (agent_loop._initial_snapshot:
+            # payload carries a "system" key) with no task_steps row to name -- not step-bearing.
+            if r["event_type"] == t and (r["payload"] or {}).get("system"):
+                continue
             if r["event_type"] == t:
                 assert r["step_id"] is not None, f"{t} row without step attribution: {r}"
     assert "action.dispatched" in types and "action.executed" in types
@@ -169,7 +191,10 @@ def test_export_covers_every_fr33_event_and_the_export_is_itself_audited(
     rows = _exported(operator_client, t_happy)
     types = {r["event_type"] for r in rows}
     assert FR33_HAPPY <= types, f"missing FR-33 events: {sorted(FR33_HAPPY - types)}"
-    assert "task.cancel_requested" not in types and "redaction.applied" not in types, types
+    assert "task.cancel_requested" not in types, types
+    assert not _shaped_redactions(rows), (
+        f"a shaped secret was redacted in a run that never handled one: {_shaped_redactions(rows)}"
+    )
     decided = [r for r in rows if r["event_type"] == "approval.decided"]
     assert decided and any(r.get("actor_user") and r["actor_user"]["username"] == "olivia" for r in decided), (
         "the approval.decided row must name the operator who decided it"
@@ -186,9 +211,12 @@ def test_export_covers_every_fr33_event_and_the_export_is_itself_audited(
     r = operator_client.post(f"/api/tasks/{t_cancel}/cancel", json={}, headers=_csrf(operator_client))
     assert r.status_code == 200, r.text
     assert _get(operator_client, t_cancel)["status"] == "CANCELLED"
-    types_c = {x["event_type"] for x in _exported(operator_client, t_cancel)}
+    rows_c = _exported(operator_client, t_cancel)
+    types_c = {x["event_type"] for x in rows_c}
     assert "task.cancel_requested" in types_c, sorted(types_c)
-    assert "redaction.applied" not in types_c
+    assert not _shaped_redactions(rows_c), (
+        f"a shaped secret was redacted in a run that never handled one: {_shaped_redactions(rows_c)}"
+    )
     assert "task.state_changed" in types_c
 
     # (c) secret-steering run carries redaction.applied and no cancel event (9.10 idiom, sk- canary in the text)
@@ -217,10 +245,14 @@ def test_export_covers_every_fr33_event_and_the_export_is_itself_audited(
     )
     t_red = _submit(operator_client, "Create a job 'x' for Acme Plumbing")
     assert _run_to_terminal(operator_client, t_red)["status"] == "FAILED"
-    types_r = {x["event_type"] for x in _exported(operator_client, t_red)}
+    rows_r = _exported(operator_client, t_red)
+    types_r = {x["event_type"] for x in rows_r}
     assert "redaction.applied" in types_r, sorted(types_r)
+    assert _shaped_redactions(rows_r), (
+        "the sk- canary run must show a secret-SHAPED redaction.applied (TC-13.2 'the run that earned it')"
+    )
     assert "task.cancel_requested" not in types_r
-    for r_ in _exported(operator_client, t_red):
+    for r_ in rows_r:
         assert key.value not in str(r_.get("payload")), "canary survived into the export payload"
 
 

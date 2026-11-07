@@ -35,6 +35,7 @@ ErrorClass = Literal[
     "app_unreachable",
     "app_5xx",
     "app_unrecoverable",
+    "form_rejected",
     "unknown",
 ]
 ExecStatus = Literal["succeeded", "failed", "blocked"]

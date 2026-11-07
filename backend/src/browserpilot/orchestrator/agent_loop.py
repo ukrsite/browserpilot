@@ -208,10 +208,18 @@ class AgentRunner:
             await asyncio.sleep(self._heartbeat)
             try:
                 async with self._engine.begin() as conn:
-                    if not await queue.heartbeat_run_lease(
+                    alive = await queue.heartbeat_run_lease(
                         conn, task_id, self._instance, ttl_seconds=self._lease_ttl
-                    ):
-                        log.warning("lease_lost")  # alert name (TC-N.16); task id is bound in context
+                    )
+                if not alive:
+                    log.warning("lease_lost")  # alert name (TC-N.16); task id is bound in context
+                    # The renewal guard fences this beat off from resurrecting a lapsed lease, and the
+                    # janitor deliberately skips tasks THIS instance runs -- so a lease that lapsed while
+                    # the process lived (a DB outage outlasting the TTL) would strand the row RUNNING with
+                    # nobody left to fail it. Apply the janitor's own verdict here: row-locked and guarded,
+                    # so a terminal move, a fresh renewal or a concurrent failer wins and this no-ops.
+                    if await recovery.fail_lapsed_lease(self._engine, task_id):
+                        return
             except Exception:
                 log.exception("run lease heartbeat failed for task %s", task_id)
 
@@ -535,6 +543,14 @@ class AgentRunner:
         run.previous_invalid = not valid
         run.last_errors = [] if valid else errors
         if not valid:
+            # the invalid step IS the failure that advanced the consecutive counter (agent_loop.py:538-539),
+            # so it owns the class the cap will report (TC-3.5b): a run that mixes app 5xx with invalid
+            # proposals ends CONSECUTIVE_FAILURES_EXCEEDED, only an app-attributed streak ends MOCK_APP_ERROR.
+            # Exception (TC-18.8, "MOCK_APP beats CONSECUTIVE"): after a connection-level app failure the app
+            # is DOWN, so every ref-based proposal is invalid for the same app reason -- those failures stay
+            # app-attributed. A 5xx page still renders, so a stale ref there is the provider's own miss.
+            if run.last_error_class != "app_unreachable":
+                run.last_error_class = "validation"
             run.recent.append(
                 {"seq": seq, "action": stored, "validation": "invalid", "errors": errors}
             )
@@ -735,6 +751,19 @@ class AgentRunner:
                 from_status="AWAITING_APPROVAL",
             )
             return False
+        if res is approvals_flow.WaitResult.STOPPED:
+            # the decision path that ended the wait is not this loop: rejected / expired (DB definers)
+            # or cancelled through the API. The row is already terminal and nobody else computes the
+            # mirror for those edges (approval_decide/approval_expire never write metrics), so land it
+            # now -- otherwise the operator reads ``metrics == {}`` until the janitor's next stale beat.
+            try:
+                async with self._engine.begin() as conn:
+                    if await tasks_repo.orch_get_status(conn, run.task_id) in approvals_flow.TERMINAL:
+                        await tasks_repo.orch_write_metrics(conn, run.task_id)
+            except Exception:
+                # NFR-8 fail-open on the mirror only: the row is terminal and truthful without it;
+                # ``_refresh_stale_metrics`` in the janitor converges a miss within one beat.
+                log.exception("terminal metrics mirror after the approval wait failed for task %s", run.task_id)
         return res is approvals_flow.WaitResult.APPROVED
 
     # ------------------------------------------------------------------ act (non-sensitive and sensitive)
@@ -1327,6 +1356,19 @@ class AgentRunner:
             if not await tasks_repo.orch_fail(
                 conn, task_id, code.value, detail, from_status=from_status, needs_review=review
             ):
+                # The guarded transition did not move the row — a terminal status this loop did not write
+                # got there first (a racing cancel, TC-14.9b, or the recovery path's lease-loss fail). The
+                # review reason stays true regardless of the final status: PRD 2.10 / NFR-9 require an
+                # unknown-outcome dispatched step to reach operator review even on a cancelled task, and
+                # tasks_guard keeps the review columns writable on terminal rows (FR-51/FR-52).
+                if review is not None and await tasks_repo.orch_flag_review(conn, task_id, review):
+                    await audit.append(
+                        conn,
+                        task_id=task_id,
+                        actor="system",
+                        event_type="task.flagged_for_review",
+                        payload={"reason": review},
+                    )
                 return False
             if from_status == "AWAITING_APPROVAL":
                 await approvals_repo.cancel_pending(conn, task_id, "task_failed")

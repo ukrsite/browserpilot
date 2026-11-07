@@ -41,7 +41,11 @@ CUSTOMER_FORM = [
     {"emit": {"type": "fill", "target": {"role": "textbox", "name": "Name"}, "text": "Beta Heating"}},
     {"emit": {"type": "click", "target": {"role": "button", "name": "Create customer"}, "rationale": "sensitive submit"}},
 ]
-WAIT = {"emit": {"type": "wait_for", "condition": {"kind": "load_idle"}, "timeout_ms": 100, "rationale": "idle loop"}}
+# 1500ms, not 100ms: Playwright's networkidle needs a 500 ms quiet window, so the FIRST waits after a
+# navigation could never pass a 100 ms timeout -- three guaranteed failures tripped the consecutive cap
+# (3) before the page was ever seen idle. The loop's intent is cheap VALID steps; idle resolves instantly
+# once reached, so this adds ~0.5 s to the whole run, not per step.
+WAIT = {"emit": {"type": "wait_for", "condition": {"kind": "load_idle"}, "timeout_ms": 1500, "rationale": "idle loop"}}
 STALE_CLICK = {"emit": {"type": "click", "target": "s0e99", "rationale": "stale reference"}}
 FINISH = {"emit": {"type": "finish", "outcome": "completed", "summary": "Created customer Beta Heating."}}
 
@@ -214,9 +218,12 @@ def test_cancel_races_the_fast_loop_at_most_one_more_step(operator_client: httpx
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline and _row(sqlx, task_id, "step_count")["step_count"] < 2:
         time.sleep(0.2)
-    at_cancel = _row(sqlx, task_id, "step_count")["step_count"]
     r = _cancel(operator_client, task_id)
     assert r.status_code == 200, r.text
+    # the baseline is read AFTER the commit: cancel returns once CANCELLED is durable, so this is the value
+    # the loop itself must have seen on its next reload. A pre-request snapshot would be several steps stale
+    # -- with valid idle waits the loop records a step every ~30ms -- and would understate the cap.
+    at_cancel = _row(sqlx, task_id, "step_count")["step_count"]
     _wait(operator_client, task_id, {"CANCELLED"})
     _stable(lambda: _row(sqlx, task_id, "step_count"), quiet=6.0)
     assert _row(sqlx, task_id, "step_count")["step_count"] <= at_cancel + 1
@@ -287,11 +294,8 @@ def test_cancel_during_in_flight_execute(operator_client: httpx.Client, sqlx, sp
     assert "outcome_unknown" in states, states
     assert _status(sqlx, task_id) == "CANCELLED"
     review = _row(sqlx, task_id, "needs_operator_review")["needs_operator_review"]
-    if not review:
-        pytest.xfail(
-            "production: backend/src/browserpilot/orchestrator/agent_loop.py:1121-1124 — _fail_running returns "
-            "before writing needs_operator_review when the guarded fail cannot move an already-terminal (CANCELLED) row"
-        )
+    # _fail_running's guard-fail branch now flags the already-terminal row through
+    # tasks_repo.orch_flag_review + a task.flagged_for_review audit event (TC-14.10 expectation).
     assert review is True
     tap.clear_rules()
 
@@ -314,7 +318,9 @@ def test_double_cancel_is_409_with_one_audit_event(operator_client: httpx.Client
 def test_approval_wait_excluded_from_wall_clock(operator_client: httpx.Client, sqlx, sp, clock):
     """A long approval wait does not age the task: after approving an aged row the loop runs well past the raw
     clock without TIME_LIMIT_EXCEEDED, and approval_wait_seconds absorbs the wait (expires_at still future)."""
-    sp.custom({"name": "t-cancel-1712", "extract_params": PARAMS_CUSTOMER, "steps": [*LOGIN_STEPS, *CUSTOMER_FORM, *([WAIT] * 60)]})
+    # sleep 1s per provider call paces the loop below its 40-step cap: the intent is "still RUNNING at raw
+    # elapsed ~260s"; fast idle-waits (valid since the 1500ms timeout fix) would burn 40 steps in ~2s.
+    sp.custom({"name": "t-cancel-1712", "extract_params": PARAMS_CUSTOMER, "steps": [*LOGIN_STEPS, *CUSTOMER_FORM, *([WAIT] * 60)], "faults": [{"sleep": 1, "purpose": "next_action"}]})
     task_id = _submit(operator_client)
     appr = _pending_approval(operator_client, task_id)
     assert clock.shift_task(task_id, 250, columns=("started_at",)) == 1

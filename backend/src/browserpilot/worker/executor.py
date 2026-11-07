@@ -554,6 +554,14 @@ class Executor:
                     f"navigation blocked by the network guard: {ctx.guard.blocked[-1]}",
                     "blocked",
                 ) from exc
+            if isinstance(exc, PlaywrightTimeout):
+                # The contract classifies a navigation timeout to the profile origin as app_unreachable
+                # (api_contracts: "connection refused/reset OR navigation timeout to the profile origin") --
+                # the url just passed the allowlist, so a load that never completes is the application not
+                # answering. Element/wait-condition timeouts keep the plain "timeout" class in _classify.
+                raise ExecError(
+                    "app_unreachable", "the application did not respond (navigation timeout)"
+                ) from exc
             raise
         if len(ctx.guard.blocked) > before and not self._on_allowed_page(ctx):
             raise ExecError("navigation_blocked", "navigation left the allowed area", "blocked")
@@ -639,7 +647,25 @@ class Executor:
             submit is not None and normalize_path(submit.action_path) == ctx.profile.login_path
         )
         try:
-            await loc.click()
+            if submit is None:
+                await loc.click()
+            else:
+                # Observe the submit's own response before reading the effect: an app that rejects a
+                # submit re-renders the SAME URL with HTTP 200, and ``wait_for_load_state`` alone passes
+                # trivially on the still-loaded old document — the banner could be read too early
+                # (TC-18.1/18.3: a rejected submit must leave a FAILED step). The settle after the wait
+                # covers the redirect case, whose final document may still be loading.
+                method = submit.method
+                action_path = normalize_path(submit.action_path) or ""
+                try:
+                    async with ctx.page.expect_response(
+                        lambda r: r.request.method == method
+                        and normalize_path(urlsplit(r.url).path) == action_path,
+                        timeout=5000,
+                    ):
+                        await loc.click()
+                except PlaywrightTimeout:
+                    pass  # no matching response in the window: blocked or unchanged page — later checks apply
             await self._settle(ctx)
         finally:
             armed = ctx.guard.disarm()
@@ -739,6 +765,20 @@ class Executor:
         for needle in ctx.profile.unrecoverable_errors:
             if needle.casefold() in text:
                 raise ExecError("app_unrecoverable", f"application rejected the submit ({needle})")
+        # A form the app rejected with field errors answers HTTP 200 and re-renders behind a validation
+        # banner (TC-18.1): no record id on the page and nothing unrecoverable was declared, yet the
+        # submit did not create anything -- that is a FAILED step, and it belongs to the consecutive
+        # counter under a non-app class so repeated rejections cap at CONSECUTIVE_FAILURES_EXCEEDED
+        # (class-precedence reading, TC-18.3/18.6/18.10; the app_-prefixed classes are what make a cap
+        # report MOCK_APP_ERROR). Scoped to the form page itself: a rejection re-renders the form at the
+        # action path, while a redirect to login or a challenge page is the intervention detector's
+        # domain, not a validation banner's.
+        if normalize_path(urlsplit(ctx.page.url).path) == action_path:
+            rejected = ctx.page.locator(".field-error, [role='alert']").first
+            if await rejected.count():
+                raise ExecError(
+                    "form_rejected", "the application re-rendered the form with validation errors"
+                )
         return None
 
     @staticmethod

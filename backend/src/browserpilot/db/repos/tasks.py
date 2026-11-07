@@ -216,6 +216,18 @@ async def orch_fail(
     return await orch_update(conn, task_id, expect_status=from_status, **values)
 
 
+async def orch_flag_review(conn: AsyncConnection, task_id: uuid.UUID, reason: str) -> bool:
+    """Flip the operator-review flag on a row whose status can no longer be moved (a racing terminal
+    transition); tasks_guard keeps these columns writable even on terminal rows (FR-51/FR-52). The
+    guard on ``NOT needs_operator_review`` makes it idempotent: True only when THIS call flipped it."""
+    r = await conn.execute(
+        sa.update(Task)
+        .where(Task.id == task_id, Task.needs_operator_review.is_(False))
+        .values(needs_operator_review=True, needs_review_reason=reason[:500])
+    )
+    return r.rowcount == 1
+
+
 async def orch_get_status(conn: AsyncConnection, task_id: uuid.UUID) -> str | None:
     return (
         await conn.execute(sa.select(Task.status).where(Task.id == task_id))

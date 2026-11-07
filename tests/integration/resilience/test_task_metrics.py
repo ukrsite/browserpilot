@@ -32,6 +32,7 @@ import json
 import os
 import re
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -212,7 +213,7 @@ def _probe(stack: Any, service: str, code: str) -> int:
 def _install_block(owner: Any, name: str, cond: str) -> None:
     owner(
         "CREATE OR REPLACE FUNCTION public.bp_n16_raise() RETURNS trigger LANGUAGE plpgsql "
-        "AS $tr$ BEGIN RAISE EXCEPTION 'TC-N test-blocked audit write' END $tr$",
+        "AS $tr$ BEGIN RAISE EXCEPTION 'TC-N test-blocked audit write'; END; $tr$",
         [],
     )
     # the ids in cond are uuid literals read back from our own DB -- safe interpolation (DDL takes no bind params)
@@ -236,13 +237,14 @@ def _log_window(stack: Any, service: str, since: datetime) -> list[str]:
     return [line for line in proc.stdout.splitlines() if line.strip()]
 
 
-def _wait_ready_ok(operator_client: httpx.Client, timeout: float = 90) -> None:
+def _wait_ready_ok(api_probe: Callable[[str], tuple[int, Any]], timeout: float = 90) -> None:
+    # root endpoint: not proxied by the edge since the S8 nginx hop -- probe inside the api container
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            if operator_client.get("/ready", timeout=10).status_code == 200:
+            if api_probe("/ready")[0] == 200:
                 return
-        except httpx.HTTPError:
+        except (httpx.HTTPError, RuntimeError):
             pass
         time.sleep(0.5)
     raise AssertionError("stack never became ready")
@@ -253,7 +255,7 @@ def _wait_ready_ok(operator_client: httpx.Client, timeout: float = 90) -> None:
 
 @pytest.mark.tc("TC-N.10")
 def test_db_outage_mid_run_executes_nothing_and_follows_restart_rules(
-    operator_client: httpx.Client, sqlx, sp, tap, kill, barriers
+    operator_client: httpx.Client, sqlx, sp, tap, kill, barriers, api_probe
 ) -> None:
     """Postgres dies while the run is parked mid-script: no dispatch, no execute, /ready flips inside 30 s, and
     after recovery the expired run lease is failed exactly as the restart rules prescribe -- and releasing the
@@ -268,7 +270,9 @@ def test_db_outage_mid_run_executes_nothing_and_follows_restart_rules(
     ]
     nav["extract_params"] = CREATE_PARAMS
     sp.custom(nav, name="s7b-n10-nav")
-    sp.use("s7b-n10-nav", LEASE_TTL_SECONDS="8", JANITOR_SECONDS="3")
+    # TTL strictly above HEARTBEAT_SECONDS (10): the parked run must NOT lapse while the DB is healthy --
+    # liveness only goes stale inside the outage, where the beat cannot renew it and the recovery beat fails it.
+    sp.use("s7b-n10-nav", LEASE_TTL_SECONDS="11", JANITOR_SECONDS="3")
     barriers.reset("s7b-n10-arm")
     task_id = _submit(operator_client, LIST_ONLY)
     barriers.wait("s7b-n10-arm")
@@ -282,20 +286,23 @@ def test_db_outage_mid_run_executes_nothing_and_follows_restart_rules(
     reflected = False
     while time.monotonic() < outage0 + 30.0 and not reflected:
         try:
-            reflected = operator_client.get("/ready", timeout=5).status_code != 200
-        except httpx.HTTPError:
-            reflected = True
+            reflected = api_probe("/ready")[0] != 200
+        except (httpx.HTTPError, RuntimeError):
+            reflected = True  # api unreachable at all is the loudest possible not-ready
         if not reflected:
             time.sleep(0.5)
     assert reflected, "/ready never reported the outage within 30 s"
-    # the outage spans the lease TTL: with the DB unwritable nothing may be recorded, so nothing may execute
-    while time.monotonic() - outage0 < 12.0:
+    # the outage outlives the (11 s) lease by a clear margin: the last renewal happened at most one beat
+    # before the kill, so the lease lapses inside the window -- and with the DB unwritable nothing may be
+    # recorded, so nothing may execute. After recovery the owning beat lands the FAILED verdict (the janitor
+    # skips its own runs by design).
+    while time.monotonic() - outage0 < 15.0:
         assert len(_executes(tap, task_id)) == n_exec, "an action executed while the DB could not record it"
         time.sleep(0.5)
 
     kill.start("postgres")
     kill.wait_running("postgres")
-    _wait_ready_ok(operator_client)
+    _wait_ready_ok(api_probe)
     row = _wait_terminal_sql(owner, task_id)
     assert row["status"] == "FAILED" and row["failure_reason"] == "WORKER_INTERRUPTED", row
     assert row["needs_operator_review"] is True, row
@@ -334,6 +341,12 @@ def test_fifty_sequential_runs_leak_nothing(operator_client: httpx.Client, sqlx,
     for k in range(50):
         task_id = _submit(operator_client, f"{LIST_ONLY} #{k:02d}")
         t = _get(operator_client, task_id)
+        # intake and the scheduler work on their ticks -- the row legitimately reads PENDING until the
+        # first claim; poll a bounded window instead of demanding an instant transition
+        deadline = time.monotonic() + 30
+        while t["status"] == "PENDING" and time.monotonic() < deadline:
+            time.sleep(0.3)
+            t = _get(operator_client, task_id)
         assert t["status"] in ACTIVE | TERMINAL, t
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline and _get(operator_client, task_id)["status"] not in TERMINAL:
@@ -344,7 +357,15 @@ def test_fifty_sequential_runs_leak_nothing(operator_client: httpx.Client, sqlx,
         while time.monotonic() < deadline and _contexts(stack):
             time.sleep(0.3)
         assert _contexts(stack) == [], f"run {k}: a browser context survived the task"
-        assert _probe(stack, "browser-worker", _PROBE_ZOMBIES) == 0, f"run {k}: zombie process in the worker"
+        # context.close() leaves the process tree while the driver reaps it: a just-killed child reads
+        # 'Z' for the moment between teardown and waitpid, so bound the probe to a reap window -- a
+        # process that is never reaped still fails here and still shows in the per-run tallies below
+        deadline = time.monotonic() + 10
+        zombies = _probe(stack, "browser-worker", _PROBE_ZOMBIES)
+        while zombies and time.monotonic() < deadline:
+            time.sleep(0.5)
+            zombies = _probe(stack, "browser-worker", _PROBE_ZOMBIES)
+        assert zombies == 0, f"run {k}: zombie process in the worker"
         rss.append(
             _probe(stack, "orchestrator", _PROBE_RSS)
             + _probe(stack, "browser-worker", _PROBE_RSS)
@@ -377,6 +398,7 @@ def test_twenty_tasks_run_strictly_fifo_and_serially(operator_client: httpx.Clie
 
     ids = [_submit(operator_client, f"{LIST_ONLY} #{k:02d}") for k in range(20)]
     saw_active = False
+    checked = False  # set to True by the first round whose pending set proved invariant
     deadline = time.monotonic() + 600
     while time.monotonic() < deadline:
         rows = owner(
@@ -390,19 +412,39 @@ def test_twenty_tasks_run_strictly_fifo_and_serially(operator_client: httpx.Clie
             saw_active = True
             # queue_position while the tail is still queued: contiguous over pending, order-consistent with
             # (created_at, id), and equal to the API's own mirror SQL (api/routers/tasks.py)
+            # the detail read re-checks the status: a task that left PENDING between the snapshot and its
+            # own GET has no queue_position by contract (the API field is the position IN the pending set),
+            # so it is simply not part of the set the contiguity claim covers
             pend = [r for r in rows if r["status"] == "PENDING"]
-            pos = sorted(_get(operator_client, r["i"])["queue_position"] for r in pend)
-            assert pos == list(range(1, len(pend) + 1)), f"queue positions not contiguous: {pos}"
-            for r in pend[:1]:
-                d = _get(operator_client, r["i"])
-                assert d["queue_position"] == int(
-                    owner(
-                        "SELECT 1 + count(*) AS p FROM tasks o, tasks t WHERE t.id = %s AND t.status = 'PENDING'"
-                        " AND o.status = 'PENDING' AND o.target_profile = t.target_profile"
-                        " AND (o.created_at, o.id) < (t.created_at, t.id)",
-                        [r["i"]],
-                    )[0]["p"]
-                ), d["id"]
+            details = [_get(operator_client, r["i"]) for r in pend]
+            # a claim during this GET batch renumbers every position read after it, so mid-shift
+            # reads are not one permutation (observed [1,2,3,4,4,...]). Re-snapshot the pending set
+            # AFTER the batch and carry the contiguity claim only on a round that proved invariant --
+            # every position was then read against the same set. The scheduler advances about once
+            # per task, several polls per task: clean rounds are the norm; `checked` below fails the
+            # test if none ever occurred, so the claim is never quietly skipped.
+            rows2 = owner(
+                "SELECT id::text AS i, status FROM tasks WHERE id = ANY(SELECT unnest(%s::uuid[]))",
+                [ids],
+            )
+            live = [d for d in details if d["status"] == "PENDING"]
+            if len(pend) >= 2 and {r["i"] for r in pend} == {r["i"] for r in rows2 if r["status"] == "PENDING"}:
+                pos = sorted(d["queue_position"] for d in live)
+                assert pos == list(range(1, len(live) + 1)), f"queue positions not contiguous: {pos}"
+                checked = True
+            for d in live[:1]:
+                # The mirror runs AFTER the API read and the batch is closed (no task can enter the
+                # queue ahead of another after submission), so peers may only have LEFT the queue in
+                # between: the DB position is a sound lower bound, and the contiguity assertion above
+                # pins the exact permutation. Strict == across two slow queries would race the scheduler.
+                mrow = owner(
+                    "SELECT t.status AS mine, (SELECT 1 + count(*) FROM tasks o WHERE o.status = 'PENDING'"
+                    " AND o.target_profile = t.target_profile AND (o.created_at, o.id) < (t.created_at, t.id)) AS p"
+                    " FROM tasks t WHERE t.id = %s",
+                    [d["id"]],
+                )[0]
+                if mrow["mine"] == "PENDING":
+                    assert int(mrow["p"]) <= d["queue_position"], (mrow, d["id"])
         if all(r["status"] in TERMINAL for r in rows):
             break
         time.sleep(0.5)
@@ -423,6 +465,7 @@ def test_twenty_tasks_run_strictly_fifo_and_serially(operator_client: httpx.Clie
             assert rows[i]["started_at"] < rows[j]["started_at"], "start order broke the submission order"
             assert rows[j]["started_at"] >= rows[i]["finished_at"], "two runs overlapped -- not serial"
     assert saw_active, "the scheduler never ran anything -- the poll loop is blind"
+    assert checked, "queue positions were never verified -- the pending set changed during every GET batch"
 
 
 # --------------------------------------------------------------------------------------------- TC-N.16
@@ -430,7 +473,7 @@ def test_twenty_tasks_run_strictly_fifo_and_serially(operator_client: httpx.Clie
 
 @pytest.mark.tc("TC-N.16")
 def test_structured_logs_carry_identity_and_every_alert_name_fires(
-    operator_client: httpx.Client, sqlx, sp, tap, kill, stack, canaries, mock_api, barriers
+    operator_client: httpx.Client, sqlx, sp, tap, kill, stack, canaries, mock_api, barriers, api_probe
 ) -> None:
     """One JSON line per stdout line on all four surfaces, with task/step/correlation/request identity and the
     correlation id propagated into worker RPCs -- and every alert-worthy name observable exactly when induced."""
@@ -456,7 +499,7 @@ def test_structured_logs_carry_identity_and_every_alert_name_fires(
     # ---- phase 0: a healthy full run -- the shape and identity claims --------------------------------
     p0 = datetime.now(UTC)
     sp.use("NEW")
-    _wait_ready_ok(operator_client)
+    _wait_ready_ok(api_probe)
     t0 = _submit(operator_client)
     assert _run_to_terminal(operator_client, t0)["status"] == "SUCCEEDED"
     step_ids = {str(r["s"]) for r in owner("SELECT id AS s FROM task_steps WHERE task_id = %s", [t0])}
@@ -475,11 +518,18 @@ def test_structured_logs_carry_identity_and_every_alert_name_fires(
     # ---- phase 1: audit_write_failed (blocked action.dispatched, the TC-13.3 idiom) ------------------
     p1 = datetime.now(UTC)
     t1 = _submit(operator_client)
-    step = owner(
-        "SELECT id::text AS i FROM task_steps WHERE task_id = %s AND action_type = 'click'"
-        " AND state = 'awaiting_approval' ORDER BY seq DESC LIMIT 1",
-        [t1],
-    )
+    # the run needs its login+navigate+fill to reach the park -- poll, never assume it is there at submit
+    step: list[dict[str, Any]] = []
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline and not step:
+        step = owner(
+            "SELECT id::text AS i FROM task_steps WHERE task_id = %s AND action_type = 'click'"
+            " AND state = 'awaiting_approval' ORDER BY seq DESC LIMIT 1",
+            [t1],
+        )
+        if not step:
+            assert _get(operator_client, t1)["status"] not in TERMINAL, _get(operator_client, t1)
+            time.sleep(0.5)
     assert step, _get(operator_client, t1)
     _install_block(owner, "bp_n16_a1", f"NEW.event_type = 'action.dispatched' AND NEW.step_id = '{step[0]['i']}'")
     try:
@@ -522,7 +572,10 @@ def test_structured_logs_carry_identity_and_every_alert_name_fires(
     # ---- phase 4: lease_lost (orchestrator killed while a dispatched execute is in flight) ----------
     p4 = datetime.now(UTC)
     sp.custom(_create_script("s7b-n16-p4", "Foxtrot Logistics", "s7b-n16-p4-arm"), name="s7b-n16-p4")
-    sp.use("s7b-n16-p4", LEASE_TTL_SECONDS="8", JANITOR_SECONDS="3")  # recreation discards instance-1 logs
+    # TTL strictly above HEARTBEAT_SECONDS (10): the approve window before the kill parks a LIVE process, and a
+    # sub-heartbeat TTL would let the owning beat fail t4 before the dispatched row exists (kill.when never fires).
+    # The actual lapse is owned by the SIGKILL + janitor(3) path, whose speed the value does not change.
+    sp.use("s7b-n16-p4", LEASE_TTL_SECONDS="11", JANITOR_SECONDS="3")  # recreation discards instance-1 logs
     barriers.reset("s7b-n16-p4-arm")
     t4 = _submit(operator_client, "Create a new customer named Foxtrot Logistics")
     barriers.wait("s7b-n16-p4-arm")
@@ -597,9 +650,12 @@ def test_structured_logs_carry_identity_and_every_alert_name_fires(
             "import asyncio, os\n"
             "from datetime import UTC, datetime, timedelta\n"
             "from browserpilot.db.engine import make_engine\n"
-            "from browserpilot.observability.redaction import configure_logging\n"
+            "from browserpilot.observability.redaction import configure_logging, install_json_logging\n"
             "from browserpilot.orchestrator.recovery import retention_tick\n"
             "configure_logging()\n"
+            # recovery.py logs through stdlib logging: the alert only reaches JSON stdout through the
+            # same stdlib bridge the orchestrator main installs (main.py install_json_logging) -- mirror it
+            "install_json_logging()\n"
             "async def main() -> None:\n"
             " eng = make_engine(os.environ['BP_ORCH_DATABASE_URL'])\n"
             " try:\n"
@@ -645,18 +701,39 @@ def test_metrics_fields_match_values_derived_from_the_rows(
     def one(sql: str, task_id: str) -> dict[str, Any]:
         return owner(sql, [task_id])[0]
 
+    keys = (
+        "step_count", "duration_seconds", "approval_wait_seconds", "model_calls", "input_tokens",
+        "output_tokens", "validation_rejections", "approvals_requested", "approvals_granted",
+        "approvals_rejected", "verification_result", "relogin_used",
+    )
+
     def check(task_id: str, *, expect_verified: bool) -> None:
-        row = one(
-            "SELECT metrics AS m, relogin_used, started_at, finished_at FROM tasks WHERE id = %s", task_id
-        )
-        m = row["m"]
+        # The mirror lands at the terminal transition itself (finish/fail paths) or the moment the agent
+        # loop leaves a parked approval that ended otherwise (reject/expire/cancel) -- within a poll
+        # cycle of the decision. Its duration_seconds, though, predates finished_at for SUCCEEDED (the
+        # last write happens at the VERIFYING transition) and for tasks the loop never finished, and the
+        # documented convergence path is the janitor's terminal sweep (recovery.py ->
+        # orch_terminal_metrics_stale, JANITOR_SECONDS=30 default). Wait through one sweep: a mirror that
+        # never lands or never re-stamps is the product bug, not a slow pass.
+        deadline = time.monotonic() + 45.0
+        while True:
+            row = one(
+                "SELECT metrics AS m, relogin_used, started_at, finished_at FROM tasks WHERE id = %s", task_id
+            )
+            m = row["m"]
+            dur = one(
+                "SELECT EXTRACT(EPOCH FROM (COALESCE(finished_at, now()) - started_at)) AS d FROM tasks WHERE id = %s",
+                task_id,
+            )["d"]
+            if all(k in m for k in keys) and abs(float(m["duration_seconds"]) - float(dur)) <= 1.0:
+                break
+            assert time.monotonic() < deadline, (
+                f"metrics mirror never landed/converged for {task_id}: {m} vs dur {dur}"
+            )
+            time.sleep(0.5)
         detail = _get(operator_client, task_id)
         assert detail["metrics"] == m, "the API metrics and the tasks.metrics mirror diverged"
-        for k in (
-            "step_count", "duration_seconds", "approval_wait_seconds", "model_calls", "input_tokens",
-            "output_tokens", "validation_rejections", "approvals_requested", "approvals_granted",
-            "approvals_rejected", "verification_result", "relogin_used",
-        ):
+        for k in keys:
             assert k in m, f"metrics lacks {k}"
 
         assert m["step_count"] == int(one("SELECT count(*) AS n FROM task_steps WHERE task_id = %s", task_id)["n"])
@@ -694,7 +771,7 @@ def test_metrics_fields_match_values_derived_from_the_rows(
             )["n"]
             assert int(m[tok]) == int(s), tok
         vr = owner(
-            "SELECT overall FROM verification_reports WHERE task_id = %s ORDER BY created_at DESC LIMIT 1",
+            "SELECT overall FROM verification_reports WHERE task_id = %s ORDER BY completed_at DESC LIMIT 1",
             [task_id],
         )
         expected = vr[0]["overall"] if vr else None
@@ -775,8 +852,12 @@ def test_timestamps_are_utc_and_expiry_math_survives_a_dst_folding_host_tz(
         assert secs > 0, "the fold must be in the past for the aging to land on it"
         assert clock.shift_approval(appr["id"], secs) == 1
         req = owner("SELECT requested_at, expires_at FROM approvals WHERE id = %s", [appr["id"]])[0]
-        assert abs((req["requested_at"].astimezone(UTC) - fold).total_seconds()) <= 1.0, req
-        assert req["expires_at"].astimezone(UTC) < datetime.now(UTC), "the expiry instant has passed"
+        # the stack runner serialises timestamptz through the exec boundary as ISO text -- parse, don't assume
+        def _asdt(v: Any) -> datetime:
+            return v if isinstance(v, datetime) else datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+
+        assert abs((_asdt(req["requested_at"]).astimezone(UTC) - fold).total_seconds()) <= 1.0, req
+        assert _asdt(req["expires_at"]).astimezone(UTC) < datetime.now(UTC), "the expiry instant has passed"
         row = _wait_terminal_sql(owner, t2)
         assert row["status"] == "FAILED" and row["failure_reason"] == "APPROVAL_EXPIRED", row
     finally:

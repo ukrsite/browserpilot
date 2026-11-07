@@ -124,7 +124,10 @@ def test_no_decision_and_bad_decision_never_execute_anything(operator_client: ht
     time.sleep(6.0)
     assert (mock_api.counts(), _writes(sqlx, task_id), _get(operator_client, task_id)["status"]) == a
     assert a[0] == before, "no decision must mean no mock-app write"
-    assert a[1] == {}, "no action.dispatched/action.executed/task_records without a decision"
+    # the trail legitimately holds the steps that ran BEFORE the park (login, navigate, fill -- every
+    # dispatched step writes an action.dispatched event); what a pending decision forbids is any NEW
+    # execution (proven by the identity of `a` across the window) and any record without a decision.
+    assert a[1].get("task_records", 0) == 0, "no record may be registered without a decision"
     invalid = sqlx("owner")(
         "SELECT payload FROM audit_events WHERE task_id = %s AND event_type = 'approval.invalid_attempt' ORDER BY seq",
         [task_id],
@@ -136,6 +139,7 @@ def test_no_decision_and_bad_decision_never_execute_anything(operator_client: ht
 def test_decision_replay_executes_exactly_once(operator_client: httpx.Client, sqlx, sp, mock_api) -> None:
     """TC-6.9: replaying the identical decision body answers already_decided; one execution, one record."""
     sp.use("NEW")
+    before = mock_api.counts()  # absolute app counts are session state, not this task's effect -- deltas prove it
     task_id = _submit(operator_client, NEW_INVOICE)
     appr = _awaiting(operator_client, task_id)
 
@@ -143,7 +147,7 @@ def test_decision_replay_executes_exactly_once(operator_client: httpx.Client, sq
     assert first.status_code == 200, first.text
     replay = _decide(operator_client, appr, "approve")  # same approval id, same hash, again
     assert replay.status_code == 409, replay.text
-    assert replay.json()["error"]["code"] == "ALREADY_DECIDED", replay.json()
+    assert replay.json()["error"]["code"] == "APPROVAL_ALREADY_DECIDED", replay.json()
     assert (
         sqlx("owner")(
             "SELECT count(*) AS n FROM audit_events WHERE task_id = %s AND event_type = 'approval.invalid_attempt'"
@@ -169,7 +173,11 @@ def test_decision_replay_executes_exactly_once(operator_client: httpx.Client, sq
         [task_id],
     )
     assert {r["status"] for r in rows} == {"approved"}
-    assert mock_api.counts()["customers"] == 1 and mock_api.counts()["invoices"] == 1
+    assert (
+        mock_api.counts()["customers"] == before["customers"] + 1
+        and mock_api.counts()["jobs"] == before["jobs"] + 1
+        and mock_api.counts()["invoices"] == before["invoices"] + 1
+    ), "exactly one record of each -- the replay executed nothing twice"
     dispatched = sqlx("owner")(
         "SELECT step_id, count(*) AS n FROM audit_events WHERE task_id = %s AND event_type = 'action.dispatched' GROUP BY step_id",
         [task_id],
@@ -200,13 +208,24 @@ def test_duplicate_record_answer_fails_without_second_attempt(operator_client: h
     after = mock_api.counts()
     assert after["invoices"] == before["invoices"], "the duplicate must not add or replace an invoice"
     assert after["customers"] == before["customers"] + 1 and after["jobs"] == before["jobs"] + 1
-    dispatched = int(
+    dispatched = sqlx("owner")(
+        "SELECT step_id, count(*) AS n FROM audit_events WHERE task_id = %s AND event_type = 'action.dispatched'"
+        " GROUP BY step_id",
+        [task_id],
+    )
+    # every dispatched step carries its own action.dispatched event (and the system login navigation one with
+    # a NULL step), so the no-retry promise is: no step was dispatched twice -- the failed invoice submit ends
+    # the run in place, and nothing after it is attempted again.
+    assert all(int(r["n"]) == 1 for r in dispatched), (
+        "one dispatch per step -- the unrecoverable answer must not trigger a retry"
+    )
+    assert int(
         sqlx("owner")(
-            "SELECT count(*) AS n FROM audit_events WHERE task_id = %s AND event_type = 'action.dispatched'",
+            "SELECT count(*) AS n FROM audit_events WHERE task_id = %s AND event_type = 'action.dispatched'"
+            " AND payload->>'action_type' = 'click' AND (payload->>'approval_id') IS NOT NULL",
             [task_id],
         )[0]["n"]
-    )
-    assert dispatched == 3, "one submit attempt per record, none retried after the unrecoverable answer"
+    ) == 3, "one submit attempt per record (customer, job, invoice), none retried"
     assert int(
         sqlx("owner")("SELECT count(*) AS n FROM task_records WHERE task_id = %s", [task_id])[0]["n"]
     ) == 2, "only the two real records are registered, the failed invoice is not"

@@ -57,14 +57,31 @@ _BARRIER_POLL_S = 0.05
 
 
 async def _barrier(name: str) -> None:
-    """Park at a named barrier point (docstring); stdlib + filesystem only, per contract C2."""
+    """Park at a named barrier point (docstring); stdlib + filesystem only, per contract C2.
+
+    The marker file is re-created on every poll, not just on arrival. The barrier directory is a
+    bind mount in the test stack, and that channel can drop a file-creation event: observed
+    directly on macOS virtiofs (2026-11-07 S7b freeze hunt) a parked provider touched its ``.hit``
+    marker that the host-side waiter then never saw -- minutes later it was still absent from the
+    real filesystem. A retried ``open(O_CREAT)`` each tick reaches the host through the mount
+    server regardless of notification delivery, so a lost create delays the signal by one poll
+    instead of hanging the run forever.
+    """
     d = Path(os.environ.get("BP_ORCH_BARRIER_DIR", _BARRIER_DIR_DEFAULT))
     with contextlib.suppress(OSError):
         d.mkdir(parents=True, exist_ok=True)
-    (d / f"{name}.hit").touch()
-    while not (d / f"{name}.go").exists():
+    hit = d / f"{name}.hit"
+    hit.touch()
+    while True:
+        # The kill must win whenever it was armed, even if the release marker landed during the
+        # same sleep tick (a test arms .exit then .go milliseconds apart): checking .go as the loop
+        # condition first would let the release mask the kill and the crash would be lost.
+        with contextlib.suppress(OSError):
+            hit.touch()  # propagation insurance, see the docstring
         if (d / f"{name}.exit").exists():
             os._exit(0)  # the KILL point: no cleanup, exactly where a SIGKILL would land
+        if (d / f"{name}.go").exists():
+            break
         await asyncio.sleep(_BARRIER_POLL_S)
 
 
