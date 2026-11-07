@@ -543,6 +543,10 @@ class AgentRunner:
         run.previous_invalid = not valid
         run.last_errors = [] if valid else errors
         if not valid:
+            # the invalid step IS the failure that advanced the consecutive counter (agent_loop.py:538-539),
+            # so it owns the class the cap will report (TC-3.5b): a run that mixes app 5xx with invalid
+            # proposals ends CONSECUTIVE_FAILURES_EXCEEDED, only an all-app streak ends MOCK_APP_ERROR.
+            run.last_error_class = "validation"
             run.recent.append(
                 {"seq": seq, "action": stored, "validation": "invalid", "errors": errors}
             )
@@ -1348,6 +1352,19 @@ class AgentRunner:
             if not await tasks_repo.orch_fail(
                 conn, task_id, code.value, detail, from_status=from_status, needs_review=review
             ):
+                # The guarded transition did not move the row — a terminal status this loop did not write
+                # got there first (a racing cancel, TC-14.9b, or the recovery path's lease-loss fail). The
+                # review reason stays true regardless of the final status: PRD 2.10 / NFR-9 require an
+                # unknown-outcome dispatched step to reach operator review even on a cancelled task, and
+                # tasks_guard keeps the review columns writable on terminal rows (FR-51/FR-52).
+                if review is not None and await tasks_repo.orch_flag_review(conn, task_id, review):
+                    await audit.append(
+                        conn,
+                        task_id=task_id,
+                        actor="system",
+                        event_type="task.flagged_for_review",
+                        payload={"reason": review},
+                    )
                 return False
             if from_status == "AWAITING_APPROVAL":
                 await approvals_repo.cancel_pending(conn, task_id, "task_failed")
