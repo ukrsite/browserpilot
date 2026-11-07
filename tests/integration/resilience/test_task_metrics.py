@@ -213,7 +213,7 @@ def _probe(stack: Any, service: str, code: str) -> int:
 def _install_block(owner: Any, name: str, cond: str) -> None:
     owner(
         "CREATE OR REPLACE FUNCTION public.bp_n16_raise() RETURNS trigger LANGUAGE plpgsql "
-        "AS $tr$ BEGIN RAISE EXCEPTION 'TC-N test-blocked audit write' END $tr$",
+        "AS $tr$ BEGIN RAISE EXCEPTION 'TC-N test-blocked audit write'; END; $tr$",
         [],
     )
     # the ids in cond are uuid literals read back from our own DB -- safe interpolation (DDL takes no bind params)
@@ -357,7 +357,15 @@ def test_fifty_sequential_runs_leak_nothing(operator_client: httpx.Client, sqlx,
         while time.monotonic() < deadline and _contexts(stack):
             time.sleep(0.3)
         assert _contexts(stack) == [], f"run {k}: a browser context survived the task"
-        assert _probe(stack, "browser-worker", _PROBE_ZOMBIES) == 0, f"run {k}: zombie process in the worker"
+        # context.close() leaves the process tree while the driver reaps it: a just-killed child reads
+        # 'Z' for the moment between teardown and waitpid, so bound the probe to a reap window -- a
+        # process that is never reaped still fails here and still shows in the per-run tallies below
+        deadline = time.monotonic() + 10
+        zombies = _probe(stack, "browser-worker", _PROBE_ZOMBIES)
+        while zombies and time.monotonic() < deadline:
+            time.sleep(0.5)
+            zombies = _probe(stack, "browser-worker", _PROBE_ZOMBIES)
+        assert zombies == 0, f"run {k}: zombie process in the worker"
         rss.append(
             _probe(stack, "orchestrator", _PROBE_RSS)
             + _probe(stack, "browser-worker", _PROBE_RSS)
@@ -390,6 +398,7 @@ def test_twenty_tasks_run_strictly_fifo_and_serially(operator_client: httpx.Clie
 
     ids = [_submit(operator_client, f"{LIST_ONLY} #{k:02d}") for k in range(20)]
     saw_active = False
+    checked = False  # set to True by the first round whose pending set proved invariant
     deadline = time.monotonic() + 600
     while time.monotonic() < deadline:
         rows = owner(
@@ -403,13 +412,27 @@ def test_twenty_tasks_run_strictly_fifo_and_serially(operator_client: httpx.Clie
             saw_active = True
             # queue_position while the tail is still queued: contiguous over pending, order-consistent with
             # (created_at, id), and equal to the API's own mirror SQL (api/routers/tasks.py)
+            # the detail read re-checks the status: a task that left PENDING between the snapshot and its
+            # own GET has no queue_position by contract (the API field is the position IN the pending set),
+            # so it is simply not part of the set the contiguity claim covers
             pend = [r for r in rows if r["status"] == "PENDING"]
-            pos = sorted(_get(operator_client, r["i"])["queue_position"] for r in pend)
-            assert pos == list(range(1, len(pend) + 1)), f"queue positions not contiguous: {pos}"
-            for r in pend[:1]:
-                d = _get(operator_client, r["i"])
-                if d["status"] != "PENDING":
-                    continue  # the head moved between the snapshot and the detail read
+            details = [_get(operator_client, r["i"]) for r in pend]
+            # a claim during this GET batch renumbers every position read after it, so mid-shift
+            # reads are not one permutation (observed [1,2,3,4,4,...]). Re-snapshot the pending set
+            # AFTER the batch and carry the contiguity claim only on a round that proved invariant --
+            # every position was then read against the same set. The scheduler advances about once
+            # per task, several polls per task: clean rounds are the norm; `checked` below fails the
+            # test if none ever occurred, so the claim is never quietly skipped.
+            rows2 = owner(
+                "SELECT id::text AS i, status FROM tasks WHERE id = ANY(SELECT unnest(%s::uuid[]))",
+                [ids],
+            )
+            live = [d for d in details if d["status"] == "PENDING"]
+            if len(pend) >= 2 and {r["i"] for r in pend} == {r["i"] for r in rows2 if r["status"] == "PENDING"}:
+                pos = sorted(d["queue_position"] for d in live)
+                assert pos == list(range(1, len(live) + 1)), f"queue positions not contiguous: {pos}"
+                checked = True
+            for d in live[:1]:
                 # The mirror runs AFTER the API read and the batch is closed (no task can enter the
                 # queue ahead of another after submission), so peers may only have LEFT the queue in
                 # between: the DB position is a sound lower bound, and the contiguity assertion above
@@ -418,7 +441,7 @@ def test_twenty_tasks_run_strictly_fifo_and_serially(operator_client: httpx.Clie
                     "SELECT t.status AS mine, (SELECT 1 + count(*) FROM tasks o WHERE o.status = 'PENDING'"
                     " AND o.target_profile = t.target_profile AND (o.created_at, o.id) < (t.created_at, t.id)) AS p"
                     " FROM tasks t WHERE t.id = %s",
-                    [r["i"]],
+                    [d["id"]],
                 )[0]
                 if mrow["mine"] == "PENDING":
                     assert int(mrow["p"]) <= d["queue_position"], (mrow, d["id"])
@@ -442,6 +465,7 @@ def test_twenty_tasks_run_strictly_fifo_and_serially(operator_client: httpx.Clie
             assert rows[i]["started_at"] < rows[j]["started_at"], "start order broke the submission order"
             assert rows[j]["started_at"] >= rows[i]["finished_at"], "two runs overlapped -- not serial"
     assert saw_active, "the scheduler never ran anything -- the poll loop is blind"
+    assert checked, "queue positions were never verified -- the pending set changed during every GET batch"
 
 
 # --------------------------------------------------------------------------------------------- TC-N.16
@@ -626,9 +650,12 @@ def test_structured_logs_carry_identity_and_every_alert_name_fires(
             "import asyncio, os\n"
             "from datetime import UTC, datetime, timedelta\n"
             "from browserpilot.db.engine import make_engine\n"
-            "from browserpilot.observability.redaction import configure_logging\n"
+            "from browserpilot.observability.redaction import configure_logging, install_json_logging\n"
             "from browserpilot.orchestrator.recovery import retention_tick\n"
             "configure_logging()\n"
+            # recovery.py logs through stdlib logging: the alert only reaches JSON stdout through the
+            # same stdlib bridge the orchestrator main installs (main.py install_json_logging) -- mirror it
+            "install_json_logging()\n"
             "async def main() -> None:\n"
             " eng = make_engine(os.environ['BP_ORCH_DATABASE_URL'])\n"
             " try:\n"
