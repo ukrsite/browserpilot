@@ -5,10 +5,7 @@
 // /login?reason=expired when the cookie exists but the database no longer honours it.
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { apiJson, setCsrf } from "@/lib/api";
-import { SessionView } from "@/lib/schemas";
-
-export type Session = { user: SessionView["user"] } | null;
+import { fetchSession, type Session } from "@/lib/session";
 
 const Ctx = createContext<{ session: Session; loading: boolean }>({ session: null, loading: true });
 
@@ -24,10 +21,9 @@ export function SessionProvider({ children }: { children: ReactNode }): ReactNod
 
   const load = useCallback(
     () => {
-      apiJson(SessionView, "/auth/session")
+      fetchSession()
         .then((s) => {
-          setCsrf(s.csrf_token);
-          setSession({ user: s.user });
+          setSession(s);
           setLoading(false);
         })
         .catch(() => {

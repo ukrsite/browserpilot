@@ -2,6 +2,7 @@
 // route handler to the internal api service (contract C12: no direct browser→api origin, and the
 // only NEXT_PUBLIC_* variable is NEXT_PUBLIC_API_ORIGIN, used server-side for the Origin rewrite).
 import { z } from "zod";
+import { CSRF_HEADER, csrfValue } from "./csrf";
 
 export class ApiFailure extends Error {
   constructor(
@@ -14,15 +15,6 @@ export class ApiFailure extends Error {
     super(message);
     this.name = "ApiFailure";
   }
-}
-
-// module-level CSRF token cache — populated by the session provider (GET /api/auth/session)
-let csrfToken: string | null = null;
-export function setCsrf(token: string | null): void {
-  csrfToken = token;
-}
-export function csrfValue(): string | null {
-  return csrfToken;
 }
 
 const ENVELOPE = z.object({
@@ -45,7 +37,8 @@ export interface RequestOptions {
 export async function apiFetch(path: string, opts: RequestOptions = {}): Promise<unknown> {
   const headers: Record<string, string> = { ...opts.headers };
   if (opts.body !== undefined) headers["content-type"] = "application/json";
-  if (csrfToken && opts.method && opts.method !== "GET") headers["x-csrf-token"] = csrfToken;
+  const csrf = csrfValue();
+  if (csrf && opts.method && opts.method !== "GET") headers[CSRF_HEADER] = csrf;
   let res: Response;
   try {
     res = await fetch(`/api${path}`, {
