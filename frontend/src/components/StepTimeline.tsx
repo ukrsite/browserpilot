@@ -11,7 +11,7 @@ export function StepTimeline({ steps }: { steps: StepView[] }): ReactNode {
         const target = (s.execution?.resolved_target ?? null) as { name?: string } | string | null;
         const targetName = typeof target === "object" && target !== null ? target.name ?? null : null;
         return (
-          <li key={s.id} className={invalid ? "invalid" : stepTone(s.state)}>
+          <li key={s.id} className={`${stepTone(s.state)}${invalid ? " invalid" : ""}`}>
             <p>
               <span className="seq">#{s.seq}</span>
               <code className="chip mono">{s.action_type}</code>

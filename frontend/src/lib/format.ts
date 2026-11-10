@@ -25,6 +25,15 @@ export const STATUS_TONE: Record<TaskStatus, Tone> = {
   CANCELLED: "neutral",
 };
 
+/** Approval-state → tone, single source for badge and card rail (design.md status rail). */
+export const APPROVAL_TONE: Record<string, Tone> = {
+  approved: "ok",
+  rejected: "err",
+  expired: "neutral",
+  cancelled: "neutral",
+  pending: "warn",
+};
+
 export const APPROVAL_STATUS_LABEL: Record<string, string> = {
   pending: "Pending",
   approved: "Approved",
@@ -100,7 +109,7 @@ export function withWhitespaceMarkers(value: string): ReactNode {
     parts.push(
       createElement(
         "span",
-        { key: parts.length, className: "ws-marker", "aria-label": "whitespace" },
+        { key: parts.length, className: "ws-marker", role: "img", "aria-label": "whitespace" },
         marker,
       ),
     );

@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 import { apiJson, ApiFailure } from "@/lib/api";
 import { ApprovalView, TaskView, type TaskStatus } from "@/lib/schemas";
-import { expiresLabel, scalarText } from "@/lib/format";
+import { APPROVAL_TONE, expiresLabel, scalarText } from "@/lib/format";
 import { HashDisplay, shortHash } from "./HashDisplay";
 import { ValueCell } from "./ValueCell";
 import { ApprovalBadge } from "./StatusBadge";
@@ -113,7 +113,7 @@ export function ApprovalCard({
   const hash = approval.payload_hash ?? "";
 
   return (
-    <section className="card approval-card">
+    <section className={`card rail rail-${APPROVAL_TONE[approval.status] ?? "neutral"}`}>
       {approval.summary ? <p>{approval.summary}</p> : null}
       {approval.task_instruction_excerpt ? <p className="muted">{approval.task_instruction_excerpt}</p> : null}
       <p className="row">

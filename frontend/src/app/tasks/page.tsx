@@ -10,7 +10,7 @@ import { Fr48Code } from "@/components/Fr48Code";
 import { FlagChip } from "@/components/FlagChip";
 import { PollStatus } from "@/components/PollStatus";
 import { usePolling } from "@/lib/usePolling";
-import { TERMINAL, fmtDateTime } from "@/lib/format";
+import { STATUS_TONE, TERMINAL, fmtDateTime } from "@/lib/format";
 
 export default function TasksPage(): ReactNode {
   const [tasks, setTasks] = useState<TaskView[] | null>(null);
@@ -33,7 +33,8 @@ export default function TasksPage(): ReactNode {
       <div className="stack">
         <h1>Tasks</h1>
         <p role="alert" className="error-banner">
-          <code className="chip">UPSTREAM_UNREACHABLE</code> The console cannot reach the API.
+          <code className="chip">{failed}</code> The console could not load the task list — this is
+          not an empty queue.
         </p>
       </div>
     );
@@ -64,7 +65,7 @@ export default function TasksPage(): ReactNode {
           </thead>
           <tbody>
             {tasks.map((t) => (
-              <tr key={t.id}>
+              <tr key={t.id} className={`rail rail-${STATUS_TONE[t.status]}`}>
                 <td className="mono">{fmtDateTime(t.created_at)}</td>
                 <td>
                   <Link href={`/tasks/${t.id}`}>{t.instruction}</Link>

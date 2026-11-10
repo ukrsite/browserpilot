@@ -18,15 +18,24 @@ function Queue(): ReactNode {
   const statusParam = search.get("status");
   const [items, setItems] = useState<ApprovalView[] | null>(null);
   const [unknown, setUnknown] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     const qs = statusParam ? `?status=${encodeURIComponent(statusParam)}` : `?${STATUSES.map((s) => `status=${s}`).join("&")}`;
+    // Gate 8: an unreachable queue must never render as a clear one — an operator who is shown
+    // "nothing pending" during an outage stops watching the approval gate (TC-20.x).
+    const fail = (e: unknown): void => {
+      if (!active) return;
+      setItems(null);
+      setFailed(e instanceof ApiFailure ? (e.code ?? "RESPONSE_INVALID") : "RESPONSE_INVALID");
+    };
     apiJson(ApprovalList, `/approvals${qs}`)
       .then((l) => {
         if (!active) return;
         setItems(l.items);
         setUnknown(null);
+        setFailed(null);
       })
       .catch((e: unknown) => {
         if (!active) return;
@@ -34,10 +43,14 @@ function Queue(): ReactNode {
           // the API refuses an unknown status by generic message — name the raw value here
           setUnknown(statusParam);
           apiJson(ApprovalList, `/approvals?${STATUSES.map((s) => `status=${s}`).join("&")}`)
-            .then((l) => active && setItems(l.items))
-            .catch(() => active && setItems([]));
+            .then((l) => {
+              if (!active) return;
+              setItems(l.items);
+              setFailed(null);
+            })
+            .catch(fail);
         } else {
-          setItems([]);
+          fail(e);
         }
       });
     return () => {
@@ -74,8 +87,16 @@ function Queue(): ReactNode {
           <code className="chip">INVALID_STATUS</code> Unknown approval status &ldquo;{unknown}&rdquo;.
         </p>
       ) : null}
+      {failed ? (
+        <p role="alert" className="error-banner">
+          <code className="chip">{failed}</code> The console could not load the approval queue — this is
+          not a clear queue.
+        </p>
+      ) : null}
       {!items ? (
-        <p className="muted">Loading…</p>
+        failed ? null : (
+          <p className="muted">Loading…</p>
+        )
       ) : items.length === 0 ? (
         <p className="muted">No pending approvals.</p>
       ) : (

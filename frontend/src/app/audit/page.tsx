@@ -33,6 +33,7 @@ function Trail(): ReactNode {
   const eventType = search.get("event_type") ?? "";
   const taskId = search.get("task_id") ?? "";
   const [events, setEvents] = useState<AuditEvent[] | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -42,8 +43,18 @@ function Trail(): ReactNode {
     if (eventType) q.set("event_type", eventType);
     if (taskId) q.set("task_id", taskId);
     apiJson(AuditList, `/audit${q.size ? `?${q.toString()}` : ""}`)
-      .then((l) => active && setEvents(l.items))
-      .catch(() => active && setEvents([]));
+      .then((l) => {
+        if (!active) return;
+        setEvents(l.items);
+        setFailed(null);
+      })
+      // Gate 8: an unreachable audit trail must never render as an empty one (TC-21.x). Drop any
+      // previously loaded rows too — stale rows under a new filter would read as its results.
+      .catch((e: unknown) => {
+        if (!active) return;
+        setEvents(null);
+        setFailed(e instanceof ApiFailure ? (e.code ?? "RESPONSE_INVALID") : "RESPONSE_INVALID");
+      });
     return () => {
       active = false;
     };
@@ -96,9 +107,21 @@ function Trail(): ReactNode {
           </button>
         ) : null}
       </p>
-      {exportError ? <p className="error-banner">{exportError}</p> : null}
+      {exportError ? (
+        <p role="alert" className="error-banner">
+          {exportError}
+        </p>
+      ) : null}
+      {failed ? (
+        <p role="alert" className="error-banner">
+          <code className="chip">{failed}</code> The console could not load the audit trail — this is
+          not an empty trail.
+        </p>
+      ) : null}
       {!events ? (
-        <p className="muted">Loading…</p>
+        failed ? null : (
+          <p className="muted">Loading…</p>
+        )
       ) : events.length === 0 ? (
         <p className="muted">No audit events match.</p>
       ) : (

@@ -40,6 +40,7 @@ input, textarea, select {
   border: 1px solid var(--border);
   border-radius: 4px;
   padding: 4px 6px;
+  max-width: 100%;
 }
 label { color: var(--on-surface-muted); }
 
@@ -77,6 +78,11 @@ label { color: var(--on-surface-muted); }
 .error-banner {
   border: 1px solid var(--state-err); background: var(--state-err-tint);
   border-radius: 4px; padding: 6px 10px;
+  animation: banner-in var(--duration-slow) var(--ease-out);
+}
+@keyframes banner-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: none; }
 }
 
 /* ---- tables ---- */
@@ -86,13 +92,22 @@ table.grid th {
   font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;
   padding: 4px 8px; border-bottom: 1px solid var(--border);
 }
-table.grid td { padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+table.grid td { padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
 table.grid td.mono { font-size: 12px; }
 .rail { border-left: var(--rail) solid var(--border); }
 .rail-ok { border-left-color: var(--state-ok); }
 .rail-warn { border-left-color: var(--state-warn); }
 .rail-err { border-left-color: var(--state-err); }
 .rail-info { border-left-color: var(--state-info); }
+.rail-neutral { border-left-color: var(--state-neutral); }
+/* Status rail on table rows (design.md signature element). With border-collapse a <tr> cannot
+   carry its own border, so the rail is painted on the first cell. */
+table.grid tbody tr.rail > td:first-child { border-left: var(--rail) solid var(--border); }
+table.grid tbody tr.rail-ok > td:first-child { border-left-color: var(--state-ok); }
+table.grid tbody tr.rail-warn > td:first-child { border-left-color: var(--state-warn); }
+table.grid tbody tr.rail-err > td:first-child { border-left-color: var(--state-err); }
+table.grid tbody tr.rail-info > td:first-child { border-left-color: var(--state-info); }
+table.grid tbody tr.rail-neutral > td:first-child { border-left-color: var(--state-neutral); }
 
 /* ---- badges & chips ---- */
 .badge {
@@ -122,12 +137,14 @@ tr.param-check.mismatch td:nth-child(3) { color: var(--state-err); }
 
 /* ---- step timeline ---- */
 ul.step-list { list-style: none; margin: 0; padding: 0; }
+/* No background transition: polling updates apply instantly (design.md — nothing animates data
+   arrival), and the .invalid highlight must be loud the moment it lands, not eased in. */
 ul.step-list > li {
   border-left: var(--rail) solid var(--state-info);
   background: var(--surface); border-radius: 0 4px 4px 0;
   padding: 6px 10px; margin-bottom: 6px;
-  transition: background var(--duration-base) var(--ease-in-out);
 }
+ul.step-list > li.rail-neutral { border-left-color: var(--state-neutral); }
 ul.step-list > li.rail-ok { border-left-color: var(--state-ok); }
 ul.step-list > li.rail-warn { border-left-color: var(--state-warn); }
 ul.step-list > li.rail-err { border-left-color: var(--state-err); }

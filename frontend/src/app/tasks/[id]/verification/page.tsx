@@ -17,6 +17,7 @@ export default function VerificationPage(): ReactNode {
   const [report, setReport] = useState<VerificationReport | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "pending" | "none">("loading");
   const [taskMissing, setTaskMissing] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -25,7 +26,11 @@ export default function VerificationPage(): ReactNode {
       try {
         t = await apiJson(TaskView, `/tasks/${params.id}`);
       } catch (e) {
-        if (active && e instanceof ApiFailure && e.status === 404) setTaskMissing(true);
+        if (!active) return;
+        // Gate 8: a failed load must end in a named state — never the permanent "Loading…" lie,
+        // and never the "no report yet" line, which would read as a fact about verification.
+        if (e instanceof ApiFailure && e.status === 404) setTaskMissing(true);
+        else setFailed(e instanceof ApiFailure ? e.code : "RESPONSE_INVALID");
         return;
       }
       if (!active) return;
@@ -42,7 +47,8 @@ export default function VerificationPage(): ReactNode {
       } catch (e) {
         if (!active) return;
         if (e instanceof ApiFailure && e.code === "VERIFICATION_PENDING") setState("pending");
-        else setState("none");
+        else if (e instanceof ApiFailure && e.status === 404) setState("none");
+        else setFailed(e instanceof ApiFailure ? e.code : "RESPONSE_INVALID");
       }
     };
     void run();
@@ -61,16 +67,22 @@ export default function VerificationPage(): ReactNode {
       </div>
     );
   }
-  if (!task || state === "loading") return <p className="muted">Loading verification report…</p>;
+  if (state === "loading" && !failed) return <p className="muted">Loading verification report…</p>;
 
   return (
     <div className="stack">
       <h1 className="row">
-        Verification report <StatusBadge status={task.status} />
+        Verification report {task ? <StatusBadge status={task.status} /> : null}
       </h1>
       <p>
         <Link href={`/tasks/${params.id}`}>Back to task</Link>
       </p>
+      {failed ? (
+        <p role="alert" className="error-banner">
+          <code className="chip">{failed}</code> The console could not load the verification
+          report — the verdict is unknown, not absent.
+        </p>
+      ) : null}
       {state === "ready" && report ? <VerificationReportView report={report} /> : null}
       {state === "pending" ? (
         <p data-testid="report-verdict" className="notice">

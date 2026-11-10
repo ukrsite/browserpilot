@@ -10,7 +10,7 @@ import { useSession } from "@/components/SessionProvider";
 
 export default function NewTaskPage(): ReactNode {
   const router = useRouter();
-  const { session } = useSession();
+  const { session, loading } = useSession();
   const isOperator = session?.user.role === "operator" || session?.user.role === "admin";
   const key = useIdempotencyKey();
   const [profiles, setProfiles] = useState<ProfileItem[]>([]);
@@ -24,6 +24,15 @@ export default function NewTaskPage(): ReactNode {
       .catch(() => setProfiles([]));
   }, []);
 
+  if (loading) {
+    // never show the auditor read-only notice to an operator during the session fetch flash
+    return (
+      <div className="stack">
+        <h1>New task</h1>
+        <p className="muted">Loading…</p>
+      </div>
+    );
+  }
   if (!isOperator) {
     return (
       <div className="stack">
