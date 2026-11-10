@@ -1,8 +1,9 @@
 # Test stack override (plan S1): scripted provider, MOCK_APP_MODE=test, no egress for the orchestrator,
-# tracer-edge sidecar, Docker-assigned host ports (no fixed 3000/8081). Used with tests/fixtures/compose-test.env.
+# Docker-assigned host ports (no fixed 3000/8081). Used with tests/fixtures/compose-test.env.
+# S9: the nginx tracer-edge sidecar is gone -- the folded-in `frontend` service IS the test stack's edge.
 networks:
   # S7a (TC-24.3, NFR-15): mock-app and tap publish host ports, so they need a non-internal network -- but NOT
-  # `edge`, which the api joins (for the tracer edge). Publishing through this dedicated bridge keeps the base
+  # `edge`, which the api joins (for the operator console). Publishing through this dedicated bridge keeps the base
   # topology's reachability claims assertable: the api container has no path to the worker (via tap), the mock
   # app, or any credential-bearing surface, exactly as design-X-8/API-contracts 383 require. Host port mappings
   # are unaffected (publishing needs only a non-internal attachment, not a specific one).
@@ -106,17 +107,7 @@ services:
     environment:
       MOCK_APP_MODE: test
 
-  tracer-edge:
-    image: nginx:1.27-alpine
-    networks: [edge]
-    depends_on:
-      api: { condition: service_healthy }
-    ports:
-      - "127.0.0.1::8080"
-    volumes:
-      - ./tests/fixtures/tracer_edge/nginx.conf:/etc/nginx/nginx.conf:ro
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/edge-health"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
+  frontend:
+    # Docker-assigned host port, like every other published service in the test stack (D-4)
+    ports: !override
+      - "127.0.0.1::3000"

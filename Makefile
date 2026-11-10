@@ -5,10 +5,10 @@ SHELL := /bin/bash
 
 COMPOSE_TEST = docker compose -p $(COMPOSE_PROJECT_NAME) --env-file tests/fixtures/compose-test.env \
 	-f docker-compose.yml -f docker-compose.test.yml
-export BP_EDGE_SERVICE ?= tracer-edge:8080
+export BP_EDGE_SERVICE ?= frontend:3000
 INT_DIRS ?=
 
-.PHONY: require-project up-test up-ui down tracer tracer-ui lint test-fast
+.PHONY: require-project up-test down tracer lint test-fast release-run
 
 require-project:
 	@if [ -z "$(COMPOSE_PROJECT_NAME)" ]; then \
@@ -17,19 +17,12 @@ require-project:
 up-test: require-project
 	$(COMPOSE_TEST) up -d --build --wait
 
-# Slice 8: the test stack plus the operator console (S9 folds frontend into the base file).
-up-ui: require-project
-	$(COMPOSE_TEST) -f docker-compose.ui.yml up -d --build --wait
-
 down: require-project
 	$(COMPOSE_TEST) down -v --remove-orphans
 
+# The stack's edge is the operator console itself (S9): /api/* rides the frontend's same-origin rewrite.
 tracer:
 	uv run pytest -m e2e tests/e2e/test_tracer_customer_scope.py -x
-
-# Same tracer through the frontend same-origin proxy instead of the nginx sidecar.
-tracer-ui:
-	BP_EDGE_SERVICE=frontend:3000 uv run pytest -m e2e tests/e2e/test_tracer_customer_scope.py -x
 
 lint:
 	uv run ruff check .
@@ -46,3 +39,19 @@ test-fast:
 # make test-unit, test-db, test-con, test-int, test-e2e, test-ui, test-sec, test-flt, ...
 test-%:
 	uv run pytest -m "$*"
+
+# T3 release candidate run (plan S9): the release-tier suite plus the T1 gate inputs already on disk.
+# The budget file is cleared first so breaches recorded in earlier runs cannot leak into this one.
+# The gate report's default junit glob does NOT match junit-release-s9.xml, so both reports are
+# passed explicitly; --write-json emits reports/release-run.json for check_tc_coverage.
+# The plan's release-tier Verify invokes this target without a separate `make up-test` (plan §1
+# line 58), so the target brings its own stack up; it runs in a fresh project after Phase A's
+# trap tore its stack down.
+release-run: require-project
+	$(MAKE) up-test
+	@mkdir -p reports
+	rm -f reports/budget-warnings.json
+	uv run pytest tests/nfr/release --junitxml=reports/junit-release-s9.xml
+	uv run python scripts/release_gate_report.py --tier T3 \
+		--junit reports/junit-s9.xml --junit reports/junit-release-s9.xml \
+		--write-json reports/release-run.json

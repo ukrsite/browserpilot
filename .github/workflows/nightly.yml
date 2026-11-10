@@ -1,0 +1,108 @@
+# BrowserPilot nightly — the T2 tier (plan Slice 9): full INT/E2E/UI/FLT over a real stack,
+# kill/restart chaos (the resilience suites inside -m int), the 100-run flake determinism
+# check, performance TC-N.1..N.4/N.6 (N.4/N.6 are soft G-20 budgets that record but never fail),
+# ST-34/ST-36 compose exposure + worker hardening, and a scaled approval-window soak
+# (BP_API_APPROVAL_TIMEOUT_SECONDS=60 keeps the soak short; the T3 release run uses production values).
+name: Nightly (T2)
+
+on:
+  schedule:
+    - cron: "15 2 * * *" # 02:15 UTC, daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+env:
+  COMPOSE_PROJECT_NAME: bp-nightly-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  t2-backend:
+    name: T2 backend — INT / E2E / FLT / NFR on the full stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install uv==0.13.6
+      - run: uv sync --frozen
+      - run: uv run playwright install chromium
+      - name: Bring up the test stack
+        run: make up-test
+      - name: Full INT + E2E + FLT (extended hypothesis budgets on the flt leg)
+        run: >-
+          uv run pytest -m "int or e2e or flt" tests
+          --junitxml=reports/junit-t2-int-e2e-flt.xml
+      - name: NFR phase-A set (budgets, egress, deferred features, process roles, supply chain)
+        run: >-
+          uv run pytest tests/nfr --ignore=tests/nfr/release
+          --junitxml=reports/junit-t2-nfr.xml
+      - name: ST-34 compose exposure + ST-36 worker hardening
+        run: >-
+          uv run pytest
+          tests/safety/test_st34_compose_exposure.py
+          tests/safety/test_st36_worker_hardening.py
+          --junitxml=reports/junit-t2-st3436.xml
+      - name: 100-run flake determinism check (TC-N.7)
+        run: >-
+          uv run pytest tests/nfr/release/test_30_determinism_n7.py
+          --junitxml=reports/junit-t2-n7.xml
+      - name: Scaled approval-window soak (TC-N.12 shape, 60 s window for nightly)
+        env:
+          BP_API_APPROVAL_TIMEOUT_SECONDS: "60"
+        run: >-
+          uv run pytest tests/nfr/release/test_40_approval_window_n12.py
+          --junitxml=reports/junit-t2-soak.xml
+      - name: Tear down the test stack
+        if: always()
+        run: make down
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: junit-t2-backend
+          path: reports/junit-t2-*.xml
+
+  t2-ui:
+    name: T2 UI — full Playwright console + UI acceptance suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install uv==0.13.6
+      - run: uv sync --frozen
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm --prefix frontend ci --no-audit --no-fund
+      - run: npx --prefix frontend playwright install chromium
+      - name: Bring up the test stack
+        run: make up-test
+      - name: Playwright suite (console specs + UI-only acceptance)
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ../reports/playwright-t2.json
+        run: npm --prefix frontend run test:ui -- --reporter=json
+      - name: Tear down the test stack
+        if: always()
+        run: make down
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: playwright-t2
+          path: reports/playwright-t2.json

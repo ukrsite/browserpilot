@@ -19,7 +19,11 @@ between the fresh-PENDING INSERT and the params UPDATE that the live intake loop
 
 Subcommands: ``clock-shift`` (the S4 CLK contract, backwards only), ``kill``/``restart`` (S4 KILL),
 ``script <name> [--sleep N]`` (force-recreate the orchestrator on a variant of a fixture script — the
-SP:* mechanism) and ``fault``/``fault-clear`` (mock-app test faults — MA:*). A JSON document with the
+SP:* mechanism), ``cancel-live`` (teardown guard: cancel every non-terminal task and wait for the
+profile's active slot to free — the playwright port of ``runner.cancel_live``), ``fault``/
+``fault-clear`` (mock-app test faults — MA:*) and ``mock-reset`` (wipe the TARGET APP database to
+its migration baseline — a state seed resets the backend only; the mock app is a separate DB, so
+specs that drive a scripted create reset the target app explicitly). A JSON document with the
 seeded ids goes to stdout so specs can address rows without scraping.
 
 Synthetic data only; secret material appears only as ``[secret:<ref>]`` indirections — names, never values.
@@ -86,11 +90,9 @@ _STACK: Stack | None = None
 def _stack() -> Stack:
     global _STACK
     if _STACK is None:
+        # S9: the frontend service is in docker-compose.yml itself (the S8 ui overlay is gone),
+        # so the default Stack file list already covers every service ui_seed touches.
         _STACK = Stack()
-        # the UI stack carries the frontend overlay; compose service ops must see every file
-        files = [str(f) for f in _STACK.base]
-        if not any(f.endswith("docker-compose.ui.yml") for f in files):
-            _STACK.base = [*_STACK.base, "-f", str(ROOT / "docker-compose.ui.yml")]
     return _STACK
 
 
@@ -1150,10 +1152,71 @@ def cmd_fault_clear(args: argparse.Namespace) -> Any:
     return {"cleared": args.name}
 
 
+def cmd_mock_reset(args: argparse.Namespace) -> Any:  # noqa: ARG001
+    """Wipe the TARGET APP database back to its migration baseline (POST /__test__/reset).
+
+    A state seed's _reset only touches the BACKEND database — the mock app has a separate one — so
+    a customer created by an earlier live spec lingers and the scripted create then fails the
+    zero-match duplicate guard at VALIDATION (a red step, never a gate: S9's in-suite TC-7.16
+    died PLAN_EXHAUSTED at step #6 while the same spec was green on a fresh stack). Specs that
+    drive their own scripted create call this next to their state seed.
+    """
+    from tests.fixtures.plugins.mock_app import MockApi
+
+    stack = _stack()
+    r = MockApi(stack, stack.env["MOCK_TEST_TOKEN"]).reset()
+    if r.status_code != 200:
+        raise SystemExit(f"mock reset failed: {r.status_code} {r.text}")
+    return {"reset": "mock_app"}
+
+
+def cmd_cancel_live(args: argparse.Namespace) -> Any:  # noqa: ARG001
+    """Playwright port of the pytest suite's teardown guard (``tests/integration/scan/runner.cancel_live``).
+
+    A spec that drives a real run must start from a quiet profile: a run leaked by an earlier spec —
+    parked at a sensitive gate nobody approves — holds the profile's ONE-ACTIVE slot
+    (``tasks_one_active_per_profile``) forever and every later claim leaves its task PENDING with the
+    orchestrator never touching it. Cancellation goes through the API, the only actor the tasks guard
+    lets write ``CANCELLED`` outside the loops (bp_api branch), via the frontend's same-origin ``/api``
+    proxy — the api container publishes no host port by design. A run that terminalizes during the
+    walk answers 409; the wait below is the arbiter.
+    """
+    import httpx
+
+    stack = _stack()
+    # Self-containment precondition (S9): make up-test seeds no users — only a STATE seed's _reset
+    # runs _ensure_users — so on a stack where no state seed has run yet, a browser login would hit
+    # an empty users table and get 401 INVALID_CREDENTIALS (get_by_username -> None -> dummy hash).
+    # Idempotent; same contract the pytest suite's bp_base fixture provides on every test.
+    _ensure_users(stack)
+    live = owner("SELECT id FROM tasks WHERE status NOT IN ('SUCCEEDED','FAILED','CANCELLED')")
+    ids = [str(r["id"]) for r in live]
+    if ids:
+        origin = stack.env.get("BP_API_PUBLIC_ORIGIN", "http://localhost:3000")
+        edge = "http://" + stack.host_port(os.environ.get("BP_EDGE_SERVICE", "frontend:3000"))
+        with httpx.Client(base_url=edge, headers={"Origin": origin}, timeout=30) as c:
+            r = c.post("/api/auth/login", json={"username": "olivia", "password": stack.env["BP_TEST_OPERATOR_PASSWORD"]})
+            if r.status_code != 200:
+                raise SystemExit(f"cancel-live login failed ({r.status_code})")
+            hdr = {"X-CSRF-Token": r.json()["csrf_token"]}
+            for tid in ids:
+                c.post(f"/api/tasks/{tid}/cancel", json={}, headers=hdr)
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        left = int(owner(
+            "SELECT count(*) AS n FROM tasks WHERE status NOT IN ('SUCCEEDED','FAILED','CANCELLED')"
+        )[0]["n"])
+        if left == 0:
+            return {"cancelled": len(ids)}
+        time.sleep(1)
+    raise SystemExit(f"cancel-live: {left} task(s) still live after 120 s")
+
+
 # --------------------------------------------------------------------------------- CLI --
 
 _HANDLERS = {"clock-shift": cmd_clock_shift, "kill": cmd_kill, "restart": cmd_restart,
-             "script": cmd_script, "fault": cmd_fault, "fault-clear": cmd_fault_clear}
+             "script": cmd_script, "fault": cmd_fault, "fault-clear": cmd_fault_clear,
+             "mock-reset": cmd_mock_reset, "cancel-live": cmd_cancel_live}
 
 
 def _build_cmd_parser() -> argparse.ArgumentParser:
@@ -1173,6 +1236,8 @@ def _build_cmd_parser() -> argparse.ArgumentParser:
     for name in ("fault", "fault-clear"):
         x = sub.add_parser(name)
         x.add_argument("name")
+    sub.add_parser("mock-reset")
+    sub.add_parser("cancel-live")
     return cmd_p
 
 

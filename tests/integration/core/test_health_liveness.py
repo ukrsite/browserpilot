@@ -13,7 +13,7 @@ clock instead of killing anything: a stale `service_heartbeats` row fails only `
 `orchestrator_status` beat fails `provider_config`, `browser_worker` and `mock_app` together -- a row that
 stopped beating proves nothing -- with `/api/providers` naming `orchestrator_status_stale`.
 
-`/ready` and `/health` are root-level endpoints the tracer edge does not proxy, so they are probed from
+`/ready` and `/health` are root-level endpoints the frontend edge does not proxy, so they are probed from
 inside the api container (``api_probe``).
 """
 

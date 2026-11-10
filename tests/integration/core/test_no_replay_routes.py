@@ -60,10 +60,24 @@ def test_api_route_table_has_no_replay_or_reconcile_endpoint() -> None:
 
 
 def test_no_redispatch_code_path_in_orchestrator() -> None:
+    """Structural sweep: no def/class/attribute/call named after a forbidden verb, and no string that spells a
+    RPC path segment (``/replay`` style) — prose is allowed to describe what must not happen (the re-login
+    path's audit wording says exactly that); an executable name or route is what a re-dispatch path needs."""
+    import ast
+
     from browserpilot.orchestrator import agent_loop, intake, worker_client
     from browserpilot.orchestrator import approvals as orch_approvals
 
+    banned = ("replay", "reconcile", "resume")
     for module in (agent_loop, orch_approvals, intake, worker_client):
-        src = inspect.getsource(module)
-        assert "replay" not in src, module.__name__
-        assert "reconcile" not in src, module.__name__
+        tree = ast.parse(inspect.getsource(module))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                assert not any(b in node.name.lower() for b in banned), (module.__name__, node.name)
+            elif isinstance(node, ast.Attribute):
+                assert not any(b in node.attr.lower() for b in banned), (module.__name__, node.attr)
+            elif isinstance(node, ast.Name):
+                assert not any(node.id.lower() == b for b in banned), (module.__name__, node.id)
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                lowered = node.value.lower()
+                assert not any(f"/{b}" in lowered for b in banned), (module.__name__, node.value[:80])

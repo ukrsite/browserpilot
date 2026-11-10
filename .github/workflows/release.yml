@@ -1,0 +1,134 @@
+# BrowserPilot release — the T3 tier (plan Slice 9). Executed once per release candidate on a
+# clean checkout: the Phase-A-equivalent evidence legs (junit + Playwright JSON), then
+# `make release-run` (its own stack bring-up; TC-N.1..N.3 hard gates, TC-N.7 100-run flake,
+# TC-N.12 production-value 1800 s approval soak, TC-L.5 persistence canary scan, TC-N.15
+# verify-audit-chain over the run DB, TC-N.22 clean-checkout cold start) and the G0-G8 gate
+# report with the G8 waiver check. An optional live-provider smoke can be requested; only the
+# SI-1/SI-2 secret-leak scans gate that leg (LV-1..4 are operator records, not CI gates).
+name: Release candidate (T3)
+
+on:
+  workflow_dispatch:
+    inputs:
+      live_provider_smoke:
+        description: "Run the optional live-provider smoke (SI-1/SI-2 gating, LV-1..4 non-gating)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  COMPOSE_PROJECT_NAME: bp-release-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  t3-release:
+    name: T3 release-run + G0-G8 gate report
+    runs-on: ubuntu-latest
+    timeout-minutes: 480 # the 1800 s soak and the 100-run flake check dominate (plan: 3-4 h)
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          clean: true # TC-N.22 is about clean-checkout bring-up — no stale workspace
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install uv==0.13.6
+      - run: uv sync --frozen
+      - run: uv run playwright install chromium
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Evidence legs on one stack (inputs for the T3 gate report)
+        run: |
+          make up-test
+          make tracer
+          uv run pytest tests/nfr tests/safety tests/integration tests/e2e \
+            --ignore=tests/nfr/release --junitxml=reports/junit-s9.xml
+          npm --prefix frontend ci --no-audit --no-fund
+          npx --prefix frontend playwright install chromium
+          PLAYWRIGHT_JSON_OUTPUT_NAME=../reports/playwright-s9.json \
+            npm --prefix frontend run test:ui -- --reporter=json
+      - name: Release-tier run (brings up its own stack; writes reports/release-run.json)
+        run: make release-run
+      - name: Gate report G0-G8 (T3; G8 verifies every waiver in docs/qa/browserpilot-mvp_waivers.md)
+        run: |
+          test -s reports/release-run.json
+          uv run python scripts/release_gate_report.py --tier T3 \
+            --junit reports/junit-s9.xml --junit reports/junit-release-s9.xml \
+            --report reports/release_run_report.md
+      - name: TC coverage must close without --defer-release-run
+        run: >-
+          uv run python scripts/check_tc_coverage.py S9
+          --junit reports/junit-s9.xml
+          --playwright-json reports/playwright-s9.json
+          --release-report reports/release-run.json
+      - name: Tear down the stack
+        if: always()
+        run: make down
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: release-t3-evidence
+          path: |
+            reports/release-run.json
+            reports/release_run_report.md
+            reports/junit-s9.xml
+            reports/junit-release-s9.xml
+            reports/playwright-s9.json
+
+  live-provider-smoke:
+    name: Optional live-provider smoke (SI-1/SI-2 gating, LV-1..4 non-gating)
+    if: ${{ inputs.live_provider_smoke }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: write
+    env:
+      # C10: only the orchestrator settings class takes provider env (BP_ORCH_* prefix).
+      # Job-level so the stack itself boots with the live provider (compose forwards these
+      # into the orchestrator container at `make up-test` time).
+      BP_ORCH_PROVIDER: anthropic
+      BP_ORCH_MODEL: ${{ vars.LIVE_MODEL }}
+      BP_ORCH_ANTHROPIC_API_KEY: ${{ secrets.LIVE_ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install uv==0.13.6
+      - run: uv sync --frozen
+      - run: uv run playwright install chromium
+      - name: Bring up the test stack
+        run: make up-test
+      - name: SI-1 / SI-2 scans over live provider payloads (gating)
+        run: >-
+          uv run pytest -m "unit or con"
+          tests/safety/test_si1_no_secrets_in_model_payloads.py
+          tests/safety/test_si2_no_images.py
+      - name: LV-1..3 live happy-path record (non-gating operator evidence)
+        env:
+          BP_ORCH_ANTHROPIC_API_KEY: ${{ secrets.LIVE_ANTHROPIC_API_KEY }}
+        continue-on-error: true
+        run: >-
+          uv run pytest -m e2e
+          tests/e2e/test_acceptance.py::test_a01_new_run_full_chain_succeeds
+          --junitxml=reports/junit-lv.xml
+      - name: Tear down the stack
+        if: always()
+        run: make down
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: live-provider-smoke
+          path: reports/junit-lv.xml

@@ -5,7 +5,7 @@ Contract (names are the contract; see the docstring of tests/e2e/test_tracer_cus
   edge_url, anon_client, operator_client, auditor_client, sqlx, mock_verify, verify_audit_chain, load_script.
 
 Everything is reached from the host through the per-run compose project ``$COMPOSE_PROJECT_NAME``:
-* ``tracer-edge`` and ``mock-app`` publish Docker-assigned ports, found with ``docker compose port``;
+* ``frontend`` and ``mock-app`` publish Docker-assigned ports, found with ``docker compose port``;
 * Postgres, mock-verify and the other services sit on internal networks, so the harness reaches them with
   ``docker compose exec`` (``sqlx`` runs asyncpg inside the ``api`` container, ``mock_verify`` runs httpx inside
   the ``verifier`` container) and ``docker compose run`` (``bp-admin`` in the ``migrate`` image).
@@ -152,13 +152,15 @@ def stack() -> Stack:
     return Stack()
 
 
-@pytest.fixture(scope="session")
+# Both URLs are function-scoped on purpose: a kill+start cycle re-publishes the container on a NEW
+# Docker-assigned host port while the session-cached value keeps pointing at the old one (see plugins/kill.py).
+@pytest.fixture
 def edge_url(stack: Stack) -> str:
-    service = os.environ.get("BP_EDGE_SERVICE", "tracer-edge:8080")
+    service = os.environ.get("BP_EDGE_SERVICE", "frontend:3000")
     return "http://" + stack.host_port(service)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 def mock_url(stack: Stack) -> str:
     return "http://" + stack.host_port("mock-app:8081")
 
@@ -168,11 +170,13 @@ def _origin(stack: Stack) -> str:
     return stack.env.get("BP_API_PUBLIC_ORIGIN", "http://localhost:3000")
 
 
-def _sqlx_run(stack: Stack, role: str, statements: list[tuple[str, list[Any]]]) -> list[dict[str, Any]]:
+def _sqlx_run(
+    stack: Stack, role: str, statements: list[tuple[str, list[Any]]], *, timeout: int = 120
+) -> list[dict[str, Any]]:
     user, pw_key = _ROLES[role]
     dsn = f"postgresql://{user}:{stack.env[pw_key]}@postgres:5432/{DB_NAME}"
     payload = json.dumps({"dsn": dsn, "statements": statements})
-    proc = stack.run("exec", "-T", "api", "python", "-c", _SQL_HELPER, input=payload, check=False)
+    proc = stack.run("exec", "-T", "api", "python", "-c", _SQL_HELPER, input=payload, check=False, timeout=timeout)
     lines = proc.stdout.strip().splitlines()
     if proc.returncode != 0 or not lines:
         raise RuntimeError(f"sqlx exec failed ({proc.returncode}): {proc.stderr[-1500:]}")
@@ -196,8 +200,8 @@ def sqlx_factory(stack: Stack):
         if role not in _ROLES:
             raise KeyError(f"unknown sqlx role {role!r}; known: {sorted(_ROLES)}")
 
-        def run(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
-            return _sqlx_run(stack, role, [_to_dollar(sql, params)])
+        def run(sql: str, params: list[Any] | None = None, *, timeout: int = 120) -> list[dict[str, Any]]:
+            return _sqlx_run(stack, role, [_to_dollar(sql, params)], timeout=timeout)
 
         return run
 

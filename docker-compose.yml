@@ -1,4 +1,5 @@
-# BrowserPilot backend stack (architecture section 13). `frontend` is added by S8 (docker-compose.ui.yml).
+# BrowserPilot stack (architecture section 13). `frontend` (S8's overlay) is folded in here as of S9:
+# the base file is the full product topology — the operator console plus the backend and the mock app.
 # Every service has its own `environment:` block and receives only the variables it owns (C10).
 # Secrets come from an untracked .env (template .env.example); docker-compose.test.yml + tests/fixtures/compose-test.env
 # supply synthetic values for the test stack.
@@ -24,7 +25,8 @@ volumes:
 
 services:
   postgres:
-    image: postgres:16-alpine
+    # digest-pinned (S9 supply chain): postgres:16-alpine
+    image: postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
     networks: [control]
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -164,7 +166,8 @@ services:
       BP_VERIFIER_POLL_SECONDS: ${BP_VERIFIER_POLL_SECONDS:-1.0}
 
   mock-db:
-    image: postgres:16-alpine
+    # digest-pinned (S9 supply chain): postgres:16-alpine
+    image: postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
     networks: [mock_net]
     volumes:
       - mockdata:/var/lib/postgresql/data
@@ -238,3 +241,24 @@ services:
     healthcheck:
       <<: *http-probe-py
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8082/healthz', timeout=3)"]
+
+  # Operator console (S8's overlay folded into the base file in S9). The browser reaches the api only
+  # through this service's same-origin /api/* rewrite; `control` is for the server-side proxy hop.
+  frontend:
+    build: ./frontend
+    init: true
+    networks: [edge, control]
+    ports:
+      - "127.0.0.1:${BP_PORT_FRONTEND:-3000}:3000"
+    environment:
+      API_INTERNAL_ORIGIN: http://api:8000
+      NEXT_PUBLIC_API_ORIGIN: ${BP_API_PUBLIC_ORIGIN:-http://localhost:3000}
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/login || exit 1"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: "no"

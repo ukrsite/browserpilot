@@ -1,8 +1,24 @@
 import { test, expect, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { loginOperator, loginAuditor, seed, runSeed, UI_URL } from "./helpers/login";
 
 async function gotoApproval(page: Page, id: string): Promise<void> {
   await page.goto(`${UI_URL}/approvals/${id}`, { waitUntil: "domcontentloaded" });
+}
+
+/** Run SQL through psql with named variables bound (`:'name'` placeholders) — ids arrive as psql
+ *  -v bindings, never interpolated into the statement text (repo doctrine: zero string-built SQL).
+ *  SQL goes over STDIN, not -c: psql does NOT interpolate variables in -c command strings. */
+function psql(sql: string, vars: Record<string, string> = {}): string {
+  const project = process.env.COMPOSE_PROJECT_NAME;
+  if (!project) throw new Error("COMPOSE_PROJECT_NAME must be set for the psql check");
+  const bindings = Object.entries(vars).flatMap(([k, v]) => ["-v", `${k}=${v}`]);
+  return execFileSync(
+    "docker",
+    ["compose", "-p", project, "exec", "-T", "postgres", "psql", "-U", "postgres", "-d", "browserpilot",
+      ...bindings, "-tA"],
+    { encoding: "utf8", input: sql + "\n", maxBuffer: 16 * 1024 * 1024 },
+  ).trim();
 }
 
 test("[TC-20.1] approval card renders every hashed field and the exact payload_hash", async ({ page }) => {
@@ -70,14 +86,33 @@ test("[TC-20.4] two profile-scoped approvals are distinguishable", async ({ page
 });
 
 test("[TC-20.5] clock-shift expiry: approve click answers 409 APPROVAL_EXPIRED", async ({ page }) => {
+  test.setTimeout(240_000);
   const ids = seed("approval_expiring") as unknown as { approval: string };
   await loginOperator(page);
   await gotoApproval(page, ids.approval);
+  // The claim under test is the LATE-DECISION branch of approval_decide (the click itself decides
+  // the expired row, writes the system approval.expired audit row with why='late_decision' and
+  // answers 409 — migration 0003). With the orchestrator up, its approvals sweeper expires the row
+  // on its beat BEFORE the click lands, so the page renders the already-decided Expired card and
+  // no APPROVAL_EXPIRED is ever produced by a decision request. Kill the sweeper (only the
+  // orchestrator — the api serves this flow), age the row, then click: the definer function's lazy
+  // expiry is the only path left that can expire it, which is exactly what TC-20.5 asserts.
+  runSeed(["kill", "orchestrator"]);
   runSeed(["clock-shift", "--table", "approvals", "--id", ids.approval, "--seconds", "3700"]);
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: /Approve/ }).click();
-  await expect(page.getByText("APPROVAL_EXPIRED").first()).toBeVisible();
-  await expect(page.getByRole("button", { name: /Approve|Reject/ })).toHaveCount(0);
+  try {
+    await page.reload({ waitUntil: "domcontentloaded" });
+    const approve = page.getByRole("button", { name: /Approve/ }).first();
+    await expect(approve).toBeVisible({ timeout: 15_000 }); // card is client-fetched after the reload
+    await approve.click();
+    await expect(page.getByText("APPROVAL_EXPIRED").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: /Approve|Reject/ })).toHaveCount(0);
+    // the row ended 'expired' through the decision path, not the sweeper
+    expect(
+      psql(`SELECT status::text FROM approvals WHERE id = :'aid'::uuid`, { aid: ids.approval }),
+    ).toBe("expired");
+  } finally {
+    runSeed(["restart", "orchestrator"]); // sweeper back for the rest of the suite
+  }
 });
 
 test("[TC-20.6] double-click approve: second click no-ops and button disables", async ({ page }) => {

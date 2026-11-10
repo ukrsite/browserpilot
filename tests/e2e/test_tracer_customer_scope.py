@@ -7,7 +7,7 @@ as owner).
 
 Fixture contract (implementation must supply; names are the contract):
   edge_url            str  ``http://127.0.0.1:<port>`` of the edge service. Read from env
-                           BP_EDGE_SERVICE (default ``tracer-edge:8080``, ``<service>:<port>``),
+                           BP_EDGE_SERVICE (default ``frontend:3000``, ``<service>:<port>``),
                            host port resolved with
                            ``docker compose -p $COMPOSE_PROJECT_NAME port <service> <port>``.
   anon_client         httpx.Client, base_url=edge_url, no cookies, Origin header preset.

@@ -204,8 +204,8 @@ def _login_posts(tap) -> list[dict[str, Any]]:
 
 def _api_status(stack, path: str = "/ready") -> int | None:
     """Answer code of an api endpoint read INSIDE the api container. The api publishes no host port by design
-    (the test override exposes only mock-app/tap/wire-mock/tracer-edge; the api is host-visible solely through
-    the edge proxy), so host_port("api:8000") can never resolve. Exec-ing python in the container observes
+    (the stack publishes only frontend, mock-app, tap and wire-mock; the api is host-visible solely through
+    the frontend's same-origin /api rewrite), so host_port("api:8000") can never resolve. Exec-ing python in the container observes
     /health and /ready without changing the network topology. None = container down or not yet bound."""
     code = (
         "import urllib.request as u, urllib.error as e\n"

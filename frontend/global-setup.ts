@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 export default async function globalSetup(): Promise<void> {
   const proj = process.env.COMPOSE_PROJECT_NAME;
   if (!proj) {
-    throw new Error("COMPOSE_PROJECT_NAME must be set to run the UI specs (make up-ui first)");
+    throw new Error("COMPOSE_PROJECT_NAME must be set to run the UI specs (make up-test first)");
   }
   const repo = process.cwd().endsWith("frontend") ? ".." : ".";
   const out = execFileSync(
@@ -21,8 +21,6 @@ export default async function globalSetup(): Promise<void> {
       `${repo}/docker-compose.yml`,
       "-f",
       `${repo}/docker-compose.test.yml`,
-      "-f",
-      `${repo}/docker-compose.ui.yml`,
       "port",
       "frontend",
       "3000",

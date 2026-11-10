@@ -24,5 +24,7 @@ test("[TC-2.2] a live new task streams steps into the detail view through the 2s
     await expect(page.locator('[data-testid="poll-status"]')).toContainText(/live/i);
   } finally {
     runSeed(["script", "tracer_customer"]); // restore the default (no-sleep) orchestrator
+    // this spec's run reaches the tracer script's sensitive gate and parks; it must not leak onward
+    runSeed(["cancel-live"]);
   }
 });

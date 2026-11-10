@@ -1,0 +1,44 @@
+version = 1
+revision = 5
+requires-python = "==3.12.*"
+
+[manifest]
+members = [
+    "sample",
+    "sample-workspace",
+]
+
+[[package]]
+name = "requests"
+version = "2.32.0"
+source = { registry = "https://pypi.org/simple" }
+# deliberate: no sdist, no wheels -> no sha256 hash (TC-S.37 hash leg)
+
+[[package]]
+name = "urllib3"
+version = "2.2.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/00/00/00/urllib3-2.2.0-py3-none-any.whl", hash = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", size = 100 },
+]
+
+[[package]]
+name = "sample"
+version = "0.1.0"
+source = { editable = "backend" }
+dependencies = [
+    { name = "requests" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "requests", specifier = ">=2.31" },
+]
+
+[[package]]
+name = "sample-workspace"
+version = "0.0.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "sample" },
+]

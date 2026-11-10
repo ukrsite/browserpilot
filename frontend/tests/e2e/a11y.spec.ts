@@ -31,6 +31,9 @@ test("[TC-N.20] keyboard-only approve: tab to the button, press Enter, decision 
   const ids = seed("pending_approval") as unknown as { approval: string; hash: string };
   await loginOperator(page);
   await page.goto(`${UI_URL}/approvals/${ids.approval}`, { waitUntil: "domcontentloaded" });
+  // the approval card renders after the client fetch; tabbing before it exists strands focus on <body>
+  // (the card is still "Loading approval…" — the TC-N.20 re-leg failure)
+  await expect(page.getByRole("button", { name: /^Approve/ })).toBeVisible({ timeout: 30_000 });
   let focused = "";
   for (let i = 0; i < 40; i += 1) {
     await page.keyboard.press("Tab");

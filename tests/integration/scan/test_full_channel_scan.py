@@ -21,6 +21,7 @@ Interpretation notes:
 from __future__ import annotations
 
 import base64
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -47,9 +48,16 @@ pytestmark = [pytest.mark.int, pytest.mark.sec]
 IMAGE_SCAN_EXCLUDE = "dbdump:mock-db"  # see module docstring
 
 
-def bp_channels(stack, sqlx, tap) -> list:
-    chans = stack_channels(stack, run_bp=sqlx("owner"), tap=tap)
+def bp_channels(stack, sqlx, tap, since: str | None = None) -> list:
+    chans = stack_channels(stack, run_bp=sqlx("owner"), tap=tap, since=since)
     return [c for c in chans if c.name != IMAGE_SCAN_EXCLUDE]
+
+
+def scan_start() -> str:
+    """UTC instant just before arming faults: the log-window floor for this test's own traffic. Container log
+    buffers are the one channel a per-test reset cannot clean, so without this a stale fault line from an
+    earlier run in the same stack would fail a later scan (TC-L.1, TC-16.1, TC-S.11)."""
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 # --------------------------------------------------------------------------------------------- TC-L.1
@@ -61,11 +69,12 @@ def test_l1_clean_full_stack_run_leaves_every_channel_empty(
 ):
     """QA L.1: after a full run whose pages carried canary-shaped secrets in injected text, every named
     channel is free of every canary (all encodings) and free of image content."""
+    since = scan_start()
     sp.use("NEW")
     mock_api.set_fault("inject_text", text=_shape_text(canaries, with_provider_key=True))
     task_id = runner.run_new(operator_client)
 
-    chans = bp_channels(stack, sqlx, tap) + [
+    chans = bp_channels(stack, sqlx, tap, since=since) + [
         db_model_request_channel(sqlx),
         ApiResponseChannel(operator_client, api_get_paths(sqlx("owner"), task_id)),
         ApiResponseChannel(auditor_client, api_get_paths(sqlx("owner"), task_id)),
@@ -128,10 +137,11 @@ def test_161_provider_key_never_appears_in_model_requests(
 ):
     """QA 16.1: page text carrying the provider key and secret shapes -> the model-request channel (and the
     worker-facing ones) never carries them, and no image content appears anywhere in model traffic."""
+    since = scan_start()
     sp.use("NEW")
     mock_api.set_fault("inject_text", text=_shape_text(canaries, with_provider_key=True))
     runner.run_new(operator_client)
 
     assert_no_canary([db_model_request_channel(sqlx)], canaries)
-    assert_no_canary(bp_channels(stack, sqlx, tap), canaries)
+    assert_no_canary(bp_channels(stack, sqlx, tap, since=since), canaries)
     assert_no_images([db_model_request_channel(sqlx)])

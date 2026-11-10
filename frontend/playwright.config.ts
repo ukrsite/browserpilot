@@ -3,7 +3,10 @@ import { defineConfig } from "@playwright/test";
 const jsonOut = process.env.PLAYWRIGHT_JSON_OUTPUT_NAME;
 
 export default defineConfig({
-  testDir: "./tests/e2e",
+  // S9: the release-tier UI specs live in tests/ui alongside the S8 console specs in tests/e2e;
+  // vitest suites (tests/unit, *.test.ts) are never Playwright files and must stay out here.
+  testDir: "./tests",
+  testIgnore: ["**/unit/**", "**/*.test.ts"],
   timeout: 120_000,
   expect: { timeout: 20_000 },
   fullyParallel: false,

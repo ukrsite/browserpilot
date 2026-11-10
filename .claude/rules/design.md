@@ -60,7 +60,7 @@
 
 ## Preview
 
-- Launch: `make up-ui` (requires `COMPOSE_PROJECT_NAME`; needs the base test stack first).
+- Launch: `make up-test` (requires `COMPOSE_PROJECT_NAME`; the frontend is part of the test stack since S9).
 - URL: `http://127.0.0.1:<docker-assigned-port>` — resolve with
   `docker compose -p $COMPOSE_PROJECT_NAME port frontend 3000`.
 - Routes worth capturing: `/login`, `/tasks`, `/tasks/new`, `/tasks/<id>`,

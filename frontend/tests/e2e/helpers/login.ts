@@ -7,7 +7,7 @@ import path from "node:path";
 // is unavailable here — walk up from the process cwd (the frontend package) to the repo root.
 export const REPO = path.resolve(fs.realpathSync(process.cwd()), "..");
 export const UI_URL = process.env.BP_UI_URL ?? "";
-if (!UI_URL) throw new Error("BP_UI_URL is not set — run via `make up-ui` then the playwright suite");
+if (!UI_URL) throw new Error("BP_UI_URL is not set — run via `make up-test` then the playwright suite");
 // Passwords are per tests/fixtures/compose-test.env, exported by the suite runner (make / pytest
 // wrapper) as BP_UI_PASSWORD_OLIVIA / BP_UI_PASSWORD_RITA. Never hardcode or read secret files here.
 export const OLIVIA_PASSWORD: string = mustEnv("BP_UI_PASSWORD_OLIVIA");
@@ -91,8 +91,8 @@ export async function loginAuditor(page: Page): Promise<void> {
 }
 
 /** Base URL for direct API fetches from the suite: the frontend's same-origin /api proxy — the api
- *  container publishes no host port in the test compose (only wire-mock, tap, mock-app and the
- *  tracer edge do), and the proxy is the sanctioned path for everything, tests included. */
+ *  container publishes no host port in the test compose (only frontend, wire-mock, tap and
+ *  mock-app do), and the proxy is the sanctioned path for everything, tests included. */
 export function apiBase(): string {
   return UI_URL;
 }

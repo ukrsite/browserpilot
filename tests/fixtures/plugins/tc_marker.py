@@ -63,16 +63,22 @@ def pytest_runtest_teardown(item: pytest.Item) -> None:
 
 
 def soft_budget(tc: str, name: str, measured: float, limit: float) -> bool:
-    """Never fails the test. On a breach (measured > limit) records a ``budget_breach``
-    property on the running test and appends to reports/budget-warnings.json.
-    Returns True when within budget."""
-    if measured <= limit:
-        return True
+    """Never fails the test. Every call records a ``budget`` result property on the running
+    test (S9's gate report lists all G-20 budget results, within budget or not); a breach
+    (measured > limit) additionally records ``budget_breach`` and appends to
+    reports/budget-warnings.json. Returns True when within budget."""
+    within = measured <= limit
     item = _state["item"]
     if item is not None:
         item.user_properties.append(  # type: ignore[attr-defined]
-            ("budget_breach", f"tc={tc} name={name} measured={measured} limit={limit}")
+            ("budget", f"tc={tc} name={name} measured={measured} limit={limit} within={'true' if within else 'false'}")
         )
+        if not within:
+            item.user_properties.append(  # type: ignore[attr-defined]
+                ("budget_breach", f"tc={tc} name={name} measured={measured} limit={limit}")
+            )
+    if within:
+        return True
     path = Path(str(_state["rootpath"])) / "reports" / "budget-warnings.json"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

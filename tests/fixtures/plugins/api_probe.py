@@ -1,6 +1,6 @@
 """S7a helper plugin: probe root-level API endpoints (/health, /ready) inside the stack.
 
-The compose edge (tracer_edge/nginx.conf) proxies only ``/api/``, and the api container publishes no host
+The compose edge (the frontend's same-origin rewrite) proxies only ``/api/``, and the api container publishes no host
 port, so an edge client cannot see the unauthenticated root health endpoints that the INT-tier liveness TCs
 (TC-26.x, TC-24.6/24.7) must assert on. ``api_probe("/ready")`` runs one GET *inside* the api container and
 returns ``(status_code, parsed_json_or_text)``.

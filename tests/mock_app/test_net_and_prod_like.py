@@ -45,7 +45,7 @@ def test_prod_like_fixture_serves_prod_mode_and_tears_down_separately(prod_like,
     assert httpx.post(prod_like.url + "/__test__/reset", headers={"X-Test-Token": stack.env["MOCK_TEST_TOKEN"]},
                       timeout=30).status_code == 404
     assert httpx.get(prod_like.url + "/app/login", timeout=30).status_code == 200
-    # a distinct host port from the test stack's mock-app, and no test override services (no tap, no tracer-edge)
+    # a distinct host port from the test stack's mock-app, and no test override services (no tap, no wire-mock)
     assert prod_like.url != "http://" + stack.host_port("mock-app:8081")
     services = prod_like.run("ps", "--format", "{{.Service}}").stdout.split()
     assert set(services) == {"mock-app", "mock-db"}, services

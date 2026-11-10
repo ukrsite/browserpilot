@@ -17,6 +17,7 @@ make down            # stack + volumes down, scoped to COMPOSE_PROJECT_NAME (ref
 make tracer          # walking-skeleton e2e: uv run pytest -m e2e tests/e2e/test_tracer_customer_scope.py -x
 make test-fast       # regression subset: pytest -m "unit or con or db" tests (+ INT_DIRS="..." for int/e2e)
 make test-<marker>   # pytest -m <marker> — markers: unit db con int e2e ui sec flt allows_decoy tc
+make release-run     # T3 release candidate: brings the stack up, runs tests/nfr/release, writes reports/release-run.json
 uv run python scripts/check_tc_coverage.py <slice-id> --junit reports/junit-<slice-id-lowercase>.xml
 ```
 

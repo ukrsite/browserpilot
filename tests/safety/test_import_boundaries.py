@@ -284,12 +284,6 @@ def test_only_db_audit_executes_audit_append_and_nothing_writes_audit_events() -
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-# Migration 0002 interpolates its static seed-policy list into one INSERT. Migrations run at deploy
-# time on module-level literals, never on request data, and this file belongs to another slice —
-# the finding to parameterize it is filed with its owner. Delete the entry once the INSERT binds.
-MIGRATION_SEED_INTERPOLATIONS = {ROOT / "backend" / "alembic" / "versions" / "0002_verification_and_audit.py"}
-
-
 def sql_violations(path: Path) -> list[str]:
     """String-built SQL: ``text()``/``execute()``/``exec_driver_sql()`` given an interpolated statement.
 
@@ -312,8 +306,6 @@ def sql_violations(path: Path) -> list[str]:
         if isinstance(arg, ast.Call):
             if not (isinstance(arg.func, ast.Attribute) and arg.func.attr == "format"):
                 continue  # e.g. execute(text(...)) — judged at the text() call
-        elif isinstance(arg, ast.JoinedStr) and path in MIGRATION_SEED_INTERPOLATIONS:
-            continue  # static seed interpolation in a migration, see MIGRATION_SEED_INTERPOLATIONS
         out.append(f"{path.name}:{node.lineno}: {ast.unparse(arg)[:60]}")
     return out
 

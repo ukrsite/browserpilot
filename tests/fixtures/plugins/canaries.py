@@ -140,17 +140,26 @@ def _run(argv: list[str], *, timeout: int = 180, cwd: Path = ROOT) -> bytes:
 
 @dataclass
 class ContainerLogsChannel:
-    """stdout and stderr of one service of the compose project (``docker compose logs``)."""
+    """stdout and stderr of one service of the compose project (``docker compose logs``).
+
+    ``since`` (ISO-8601) windows the read to lines at or after a timestamp: log buffers are the one channel the
+    per-test BASE reset cannot clean, and a stale access line from an earlier run's fault would otherwise fail
+    a later scan. Tests pass the moment they armed their own fault.
+    """
 
     stack: Any
     service: str
+    since: str | None = None
     name: str = field(init=False)
 
     def __post_init__(self) -> None:
         self.name = f"logs:{self.service}"
 
     def iter_bytes(self) -> Iterator[bytes]:
-        proc = self.stack.run("logs", "--no-color", "--no-log-prefix", self.service, check=False, timeout=180)
+        args = ["logs", "--no-color", "--no-log-prefix"]
+        if self.since:
+            args.append(f"--since={self.since}")
+        proc = self.stack.run(*args, self.service, check=False, timeout=180)
         yield (proc.stdout + proc.stderr).encode()
 
 
@@ -289,10 +298,14 @@ class ApiResponseChannel:
 
 
 def stack_channels(stack: Any, *, run_bp: Callable[..., list[dict[str, Any]]], tap: Any | None = None,
+                   since: str | None = None,
                    services: Sequence[str] = ("api", "orchestrator", "browser-worker", "verifier", "mock-app",
                                               "mock-verify", "postgres", "mock-db")) -> list[Channel]:
-    """The standard S4 channel set for a running compose stack (S7c extends it with model requests)."""
-    channels: list[Channel] = [ContainerLogsChannel(stack, s) for s in services]
+    """The standard S4 channel set for a running compose stack (S7c extends it with model requests).
+
+    ``since`` windows the container-log channels to the test's own run (see ContainerLogsChannel).
+    """
+    channels: list[Channel] = [ContainerLogsChannel(stack, s, since) for s in services]
     channels += [DbDumpChannel(stack, "postgres", "browserpilot"), DbDumpChannel(stack, "mock-db", "mockapp"),
                  task_steps_channel(run_bp), model_calls_channel(run_bp), snapshots_channel(run_bp),
                  WorkerFilesystemChannel(stack),

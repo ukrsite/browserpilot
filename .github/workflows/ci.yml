@@ -1,0 +1,177 @@
+# BrowserPilot CI — T0 + T1 tiers per QA §1.3, plus the supply-chain leg (plan Slice 9).
+# Third-party actions are pinned by full commit SHA (never a mutable tag); permissions are
+# least-privilege (`contents: read`, only artifact uploads add `actions: write`).
+name: CI (T0 + T1 + supply chain)
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # D-4 stack isolation: every compose-scoped run owns its project name and tears it down.
+  COMPOSE_PROJECT_NAME: bp-ci-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  t0-static:
+    name: T0 static — ruff, mypy, lint-imports, ESLint, tsc, C11 SQL scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install uv (same pin as the images)
+        run: pip install uv==0.13.6
+      - name: Resolve the workspace from the lockfile (hash-checked)
+        run: uv sync --frozen
+      - name: make lint (ruff + mypy + lint-imports C1-C13)
+        run: make lint
+      - name: C11 string-built SQL scan (db/ + migrations)
+        run: >-
+          uv run pytest
+          tests/safety/test_import_boundaries.py::test_no_string_built_sql_in_db_and_migrations
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: npm ci
+        run: npm --prefix frontend ci --no-audit --no-fund
+      - name: ESLint
+        run: npm --prefix frontend run lint
+      - name: TypeScript
+        run: npm --prefix frontend run typecheck
+
+  t0-unit:
+    name: T0 unit tests (pure, no I/O)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install uv==0.13.6
+      - run: uv sync --frozen
+      - name: pytest -m unit
+        run: uv run pytest -m unit tests --junitxml=reports/junit-t0-unit.xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: junit-t0-unit
+          path: reports/junit-t0-unit.xml
+
+  t1-backend:
+    name: T1 backend — DB, CON, INT core, SEC fast, alembic drift + enum parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install uv==0.13.6
+      - run: uv sync --frozen
+      - run: uv run playwright install chromium
+      - name: Bring up the test stack
+        run: make up-test
+      - name: DB + CON legs (includes TC-D.22 fresh-DB migration drift + enum/policy parity)
+        run: uv run pytest -m "db or con" tests --junitxml=reports/junit-t1-dbcon.xml
+      - name: INT core leg
+        run: uv run pytest -m int tests/integration/core --junitxml=reports/junit-t1-int.xml
+      - name: SEC fast leg
+        run: uv run pytest -m sec tests/safety --junitxml=reports/junit-t1-sec.xml
+      - name: Tear down the test stack
+        if: always()
+        run: make down
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: junit-t1-backend
+          path: reports/junit-t1-*.xml
+
+  t1-ui-smoke:
+    name: T1 UI — component tests (vitest) + TC-A.01 acceptance smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm --prefix frontend ci --no-audit --no-fund
+      - name: UI component tests (vitest)
+        run: npm --prefix frontend test
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install uv==0.13.6
+      - run: uv sync --frozen
+      - run: uv run playwright install chromium
+      - name: Bring up the test stack
+        run: make up-test
+      - name: TC-A.01 smoke (full chain against the scripted provider)
+        run: >-
+          uv run pytest -m e2e
+          tests/e2e/test_acceptance.py::test_a01_new_run_full_chain_succeeds
+          --junitxml=reports/junit-t1-a01.xml
+      - name: Tear down the test stack
+        if: always()
+        run: make down
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: junit-t1-ui-smoke
+          path: reports/junit-t1-a01.xml
+
+  supply-chain:
+    name: Supply chain — frozen locks, audits, digests, postinstall allowlist (TC-S.37)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install uv==0.13.6
+      - name: Lockfile freshness (uv.lock must match the pyprojects)
+        run: uv lock --check
+      - name: uv sync --frozen (hash-verified installs only)
+        run: uv sync --frozen
+      - name: pip-audit (fail on high severity)
+        run: uv run --with pip-audit pip-audit --strict --severity high
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: npm ci (integrity-hashed install)
+        run: npm --prefix frontend ci
+      - name: npm audit (fail on high severity)
+        run: npm --prefix frontend audit --audit-level=high
+      - name: Digest pinning + postinstall allowlist + pyproject/lock parity (repo must pass)
+        run: uv run python scripts/check_supply_chain.py
+      - name: The seeded bad fixture must fail the same checks (TC-S.37 self-test)
+        run: |
+          if uv run python scripts/check_supply_chain.py --self-test tests/fixtures/supply_chain_bad; then
+            echo "::error::supply-chain self-test passed — the gate is not actually checking"
+            exit 1
+          fi
+          echo "self-test correctly reports violations"

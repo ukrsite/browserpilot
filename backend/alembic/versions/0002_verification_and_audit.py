@@ -7,6 +7,7 @@ Revises: 0001
 
 from alembic import op
 from browserpilot.db.sqlscript import run_script
+from sqlalchemy import text as sa_text
 
 revision = "0002"
 down_revision = "0001"
@@ -319,9 +320,10 @@ DROP_MEMBERSHIP = "REVOKE bp_verify_definer FROM bp_owner"
 def upgrade() -> None:
     bind = op.get_bind()
     run_script(bind, SQL_TABLES)
-    rows = ",\n".join(f"('{r}','{e}','{a}')" for r, e, a in POLICY_ROWS)
-    bind.exec_driver_sql(
-        f"INSERT INTO audit_type_policy (caller_role, event_type, actor) VALUES {rows}"
+    bind.execute(
+        sa_text("INSERT INTO audit_type_policy (caller_role, event_type, actor) "
+                "VALUES (:caller_role, :event_type, :actor)"),
+        [{"caller_role": r, "event_type": e, "actor": a} for r, e, a in POLICY_ROWS],
     )
     run_script(bind, CHECK_MEMBERSHIP)
     run_script(bind, SQL_FUNCTIONS)
