@@ -28,7 +28,7 @@ function Queue(): ReactNode {
     const fail = (e: unknown): void => {
       if (!active) return;
       setItems(null);
-      setFailed(e instanceof ApiFailure ? (e.code ?? "RESPONSE_INVALID") : "RESPONSE_INVALID");
+      setFailed(e instanceof ApiFailure ? e.code : "RESPONSE_INVALID");
     };
     apiJson(ApprovalList, `/approvals${qs}`)
       .then((l) => {
@@ -83,7 +83,7 @@ function Queue(): ReactNode {
         </select>
       </p>
       {unknown ? (
-        <p className="error-banner">
+        <p role="alert" className="error-banner">
           <code className="chip">INVALID_STATUS</code> Unknown approval status &ldquo;{unknown}&rdquo;.
         </p>
       ) : null}
@@ -98,7 +98,11 @@ function Queue(): ReactNode {
           <p className="muted">Loading…</p>
         )
       ) : items.length === 0 ? (
-        <p className="muted">No pending approvals.</p>
+        <p className="muted">
+          {statusParam && (STATUSES as readonly string[]).includes(statusParam)
+            ? `No ${statusParam} approvals.`
+            : "No pending approvals."}
+        </p>
       ) : (
         <table className="grid">
           <thead>
@@ -107,7 +111,7 @@ function Queue(): ReactNode {
               <th>Kind</th>
               <th>Status</th>
               <th>Requested</th>
-              <th>Decided</th>
+              <th>Decided / Expires</th>
             </tr>
           </thead>
           <tbody>

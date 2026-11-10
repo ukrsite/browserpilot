@@ -53,7 +53,7 @@ function Trail(): ReactNode {
       .catch((e: unknown) => {
         if (!active) return;
         setEvents(null);
-        setFailed(e instanceof ApiFailure ? (e.code ?? "RESPONSE_INVALID") : "RESPONSE_INVALID");
+        setFailed(e instanceof ApiFailure ? e.code : "RESPONSE_INVALID");
       });
     return () => {
       active = false;

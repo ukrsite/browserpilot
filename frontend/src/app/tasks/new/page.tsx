@@ -14,14 +14,20 @@ export default function NewTaskPage(): ReactNode {
   const isOperator = session?.user.role === "operator" || session?.user.role === "admin";
   const key = useIdempotencyKey();
   const [profiles, setProfiles] = useState<ProfileItem[]>([]);
+  const [profilesFailed, setProfilesFailed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
   useEffect(() => {
+    // a profile-list outage must not masquerade as "no profiles exist" (Gate 8 principle, same
+    // pattern as the queue/trail banners); submitting still works — the API defaults the profile.
     apiJson(ProfileList, "/profiles")
       .then((p) => setProfiles(p.items))
-      .catch(() => setProfiles([]));
+      .catch((e: unknown) => {
+        setProfiles([]);
+        setProfilesFailed(e instanceof ApiFailure ? e.code : "RESPONSE_INVALID");
+      });
   }, []);
 
   if (loading) {
@@ -91,6 +97,12 @@ export default function NewTaskPage(): ReactNode {
             ))}
           </select>
         </p>
+        {profilesFailed ? (
+          <p role="alert" className="error-banner">
+            <code className="chip">{profilesFailed}</code> The console could not load the profile
+            list — submitting will use the default profile.
+          </p>
+        ) : null}
         {error ? (
           <p role="alert" className="error-banner">
             {error}

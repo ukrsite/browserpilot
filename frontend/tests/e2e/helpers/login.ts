@@ -49,7 +49,11 @@ export function runSeed(args: string[]): string {
 }
 
 export async function login(page: Page, username: string, password: string): Promise<void> {
-  await page.goto(`${UI_URL}/login`, { waitUntil: "domcontentloaded" });
+  // "load", not "domcontentloaded": a cold-context first paint can expose the SSR'd form before
+  // React's submit handler is attached, and the click then submits natively as a GET with the
+  // credentials in the query string (observed in the load_failures batch, run 2). load waits for
+  // the chunk scripts to have run, so hydration has begun before we interact.
+  await page.goto(`${UI_URL}/login`, { waitUntil: "load" });
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: /^Log in/ }).click();

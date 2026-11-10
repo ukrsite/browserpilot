@@ -44,11 +44,11 @@ function LongValue({ value }: { value: string }): ReactNode {
     <span>
       {open ? value : `${value.slice(0, COLLAPSE_AT)}…`}
       {open ? (
-        <button type="button" onClick={() => setOpen(false)}>
+        <button type="button" aria-expanded="true" onClick={() => setOpen(false)}>
           Hide
         </button>
       ) : (
-        <button type="button" onClick={() => setOpen(true)}>
+        <button type="button" aria-expanded="false" onClick={() => setOpen(true)}>
           Show full value
         </button>
       )}
