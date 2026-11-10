@@ -2,6 +2,12 @@
 
 All notable changes to this project, newest first. Entries are grouped by UTC date.
 
+## 2026-11-10
+
+### Complete BrowserPilot MVP — 21:30 UTC
+**Summary:** BrowserPilot's full workflow is now in place: hand it browser work, a person approves risky actions, an independent check confirms the result, and a console shows the whole trail.
+**Details:** Operators hand it browser work for customers, jobs and invoices; risky actions need a human approval, and an independent verifier confirms the app really recorded the result before success is reported. Load failures are never disguised as empty lists, and passwords cannot leak into browser history at login. Runs only against the local synthetic app with made-up data. Technical details: display-only console and database-enforced gates — no new endpoints, schema or deployment changes.
+
 ## 2026-10-30
 
 ### Add BrowserPilot walking skeleton — 23:28 UTC
