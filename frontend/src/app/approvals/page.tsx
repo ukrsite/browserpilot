@@ -100,8 +100,8 @@ function Queue(): ReactNode {
       ) : items.length === 0 ? (
         <p className="muted">
           {statusParam && (STATUSES as readonly string[]).includes(statusParam)
-            ? `No ${statusParam} approvals.`
-            : "No pending approvals."}
+            ? `No approvals with status "${statusParam}".`
+            : "No active or decided approvals."}
         </p>
       ) : (
         <table className="grid">

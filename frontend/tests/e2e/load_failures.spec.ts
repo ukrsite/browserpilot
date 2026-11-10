@@ -24,7 +24,7 @@ test("approval queue outage renders a failure banner, not a clear queue", async 
   await abortDataGets(page, "**/api/approvals*");
   await page.goto(`${UI_URL}/approvals`, { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("alert").filter({ hasText: "not a clear queue" })).toBeVisible();
-  await expect(page.getByText("No pending approvals.")).toHaveCount(0);
+  await expect(page.getByText("No active or decided approvals.")).toHaveCount(0);
   await expect(page.getByText("Loading…")).toHaveCount(0);
 });
 

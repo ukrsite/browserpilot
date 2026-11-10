@@ -295,3 +295,7 @@ Moves relative to revision 4. These rows supersede any earlier owner for the sam
 | TC-S.25 | S2 | S7a | Umbrella: its member TC-25.5 moved to S7a (D-3) |
 
 TC-25.5 and TC-S.25 are single instances in one S7a test file (`tests/integration/core/test_temp_object_hijack.py`); they are not a split TC. The UI halves of TC-1.6, 6.25, 7.6, 21.7, 22.4 and A.21 are recorded in `## Split TCs`, not as moves.
+
+## Documented gaps
+
+- The `frontend/tests/e2e/load_failures.spec.ts` regression specs (named load-failure states on approvals, audit, tasks, new-task and verification screens; introduced as the merge-ready Gate 8/code-review fix batch, commits 7494a10/c0cbfdd/cddf6bc) carry no `[TC-x.y]` tag and have no QA case: they verify gate-review findings on post-plan UI behavior rather than a planned use-case scenario. Recorded here as the documented gap required by the project testing rule; a TC-20.x follow-on belongs to the next QA revision.
