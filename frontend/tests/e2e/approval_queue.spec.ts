@@ -173,7 +173,8 @@ test("[TC-20.10] empty queue renders the empty state", async ({ page }) => {
   seed("base");
   await loginOperator(page);
   await page.goto(`${UI_URL}/approvals`, { waitUntil: "domcontentloaded" });
-  await expect(page.getByText(/no pending approvals/i)).toBeVisible();
+  // unfiltered empty queue: the scope-aware copy (4862218) — never the pre-filter wording
+  await expect(page.getByText(/no active or decided approvals/i)).toBeVisible();
 });
 
 test("[TC-20.11] [secret:<ref>] values render as chips, never as text", async ({ page }) => {
