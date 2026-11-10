@@ -8,7 +8,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { apiJson, ApiFailure } from "@/lib/api";
 import { ApprovalList, type ApprovalView } from "@/lib/schemas";
 import { ApprovalBadge } from "@/components/StatusBadge";
-import { fmtDateTime } from "@/lib/format";
+import { APPROVAL_TONE, fmtDateTime } from "@/lib/format";
 
 const STATUSES = ["pending", "approved", "rejected", "expired", "cancelled"] as const;
 
@@ -112,7 +112,7 @@ function Queue(): ReactNode {
           </thead>
           <tbody>
             {items.map((a) => (
-              <tr key={a.id}>
+              <tr key={a.id} className={`rail rail-${APPROVAL_TONE[a.status] ?? "neutral"}`}>
                 <td>
                   <Link href={`/approvals/${a.id}`}>{a.summary ?? a.task_instruction_excerpt ?? "approval"}</Link>
                 </td>
