@@ -487,4 +487,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    raise NotImplementedError("0003 is not downgradable; recreate the database instead.")
+    # Intentional one-way guard (design: docs/design/browserpilot-mvp_database_schema.md §Downgrades);
+    # RuntimeError marks a deliberate refusal, not an unimplemented path.
+    raise RuntimeError("0003 is not downgradable; recreate the database instead.")

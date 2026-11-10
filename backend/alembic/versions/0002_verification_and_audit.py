@@ -331,7 +331,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    raise NotImplementedError(
+    # Intentional one-way guard (design: docs/design/browserpilot-mvp_database_schema.md §Downgrades):
+    # production rollback is a forward fix. RuntimeError, not NotImplementedError — this refusal is
+    # the finished behavior of the migration, not an unimplemented code path.
+    raise RuntimeError(
         "0002 is not downgradable: ownership of verifier_complete was handed to bp_verify_definer and "
         "the role membership that allowed it is dropped. Recreate the database instead."
     )
