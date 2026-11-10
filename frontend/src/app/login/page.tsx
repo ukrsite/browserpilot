@@ -47,7 +47,11 @@ export default function LoginPage(): ReactNode {
       {expired ? (
         <p className="notice">Your session expired. Please log in again.</p>
       ) : null}
-      <form className="card stack" onSubmit={(e) => void onSubmit(e)}>
+      {/* method="post": a pre-hydration native submission must never fall back to the GET default,
+          which would serialize the credentials into the URL (browser history / proxy logs). With
+          post, the un-hydrated form POSTs to the page route and fails as 405 instead of leaking;
+          after hydration onSubmit prevents the native path. */}
+      <form className="card stack" method="post" onSubmit={(e) => void onSubmit(e)}>
         <p>
           <label htmlFor="username">Username</label>
           <input id="username" name="username" autoComplete="username" required />
