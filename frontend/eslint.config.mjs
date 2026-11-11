@@ -28,6 +28,12 @@ export default tseslint.config(
             "MemberExpression[object.object.name='process'][object.property.name='env'][property.name=/^NEXT_PUBLIC_/]:not([property.name='NEXT_PUBLIC_API_ORIGIN'])",
           message: "Only NEXT_PUBLIC_API_ORIGIN may be referenced (contract C12).",
         },
+        {
+          // ui-modernization S2 (TC-12.6): the CSP has no style-src exception, so an inline
+          // style attribute can never work — design.md: token-driven classes only.
+          selector: "JSXAttribute[name.name='style']",
+          message: "Inline style attributes are forbidden — use token-driven classes (design.md).",
+        },
       ],
     },
   },

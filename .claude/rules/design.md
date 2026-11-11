@@ -9,7 +9,9 @@
 - Rule: new UI extends these tokens and the utility classes in `globals.css`; introducing a
   parallel token system, raw hex colors outside `tokens.css`, or inline `style` attributes is a
   defect (inline styles are also structurally impossible here: the CSP has no `style-src`
-  exception).
+  exception, and `frontend/eslint.config.mjs` enforces the JSX `style` ban mechanically).
+- Completeness: the full token set is enumerated in the Token Registry below; the pair is kept in
+  parity by `frontend/tests/unit/token_parity.test.ts` (a gate failure, never a review note).
 
 ## Component Library
 
@@ -35,6 +37,38 @@
 - `--ease-out: cubic-bezier(0.2, 0.8, 0.2, 1)`, `--ease-in-out: cubic-bezier(0.4, 0, 0.2, 1)`.
 - Rule: all animation uses these tokens; nothing animates data arrival (polling updates apply
   instantly — the operator reads facts, not theater). `prefers-reduced-motion` disables transitions.
+
+## Token Registry (complete — extended in ui-modernization S2)
+
+Every token defined in `frontend/src/styles/tokens.css`, named here for mechanical parity
+(`frontend/tests/unit/token_parity.test.ts`): surfaces and text `--bg`, `--surface`,
+`--surface-raised`, `--surface-sunken`, `--on-surface`, `--on-surface-muted`, `--border`,
+`--accent`, `--on-accent`; state families (color, `-on` partner, `-tint` wash) `--state-ok`,
+`--state-ok-on`, `--state-ok-tint`, `--state-warn`, `--state-warn-on`, `--state-warn-tint`,
+`--state-err`, `--state-err-on`, `--state-err-tint`, `--state-info`, `--state-info-on`,
+`--state-info-tint`, `--state-neutral`, `--state-neutral-on`, `--state-neutral-tint`; fonts
+`--font-sans`, `--font-mono`; motion `--duration-fast`, `--duration-base`, `--duration-slow`,
+`--ease-out`, `--ease-in-out`; status rail (signature) `--rail`; spacing scale `--space-1`,
+`--space-2`, `--space-3`, `--space-4`, `--space-5`, `--space-6`, `--space-7`, `--space-8`;
+line heights `--lh-tight`, `--lh-snug`, `--lh-base`, `--lh-loose`; section rhythm
+`--section-gap-sm`, `--section-gap-md`, `--section-gap-lg`; elevation `--elev-1`, `--elev-2`.
+
+## Spacing, Type Rhythm and Elevation (ui-modernization S2)
+
+- Spacing follows the 4px rhythm scale `--space-1` (4px) through `--space-8` (48px); new UI uses
+  scale steps rather than ad-hoc pixel literals.
+- Type sizes stay in the declared dense-console band (12–18px); line heights come from
+  `--lh-tight`, `--lh-snug`, `--lh-base`, `--lh-loose`.
+- Section-to-section gaps use `--section-gap-sm`, `--section-gap-md`, `--section-gap-lg`.
+- Elevation is two-step (`--elev-1`, `--elev-2`) and monochrome-safe: neutral shadows only, no new
+  colors. Cards that must read above the console plane take `--elev-1`; overlays take `--elev-2`.
+
+## List Surfaces (ui-modernization S1, extended by later slices)
+
+- Shared utilities in `globals.css`: `.table-scroll` (sticky header row on `--surface-raised`),
+  `.skeleton` (loading placeholder, `aria-busy`, pulse is a loading affordance — motion tokens
+  only, off under `prefers-reduced-motion`), `.empty-state`, `.error-state` (the status rail in
+  the error color, so a failed load never masquerades as empty).
 
 ## Aesthetic Direction
 
