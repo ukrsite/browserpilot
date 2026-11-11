@@ -417,4 +417,85 @@ Open questions: none remaining for the MVP; the "revisit" items above are to be 
 
 ---
 
+## 3. ui-modernization — Visual & UX refinement of both UI apps
+
+### 3.1 Feature Description
+
+Presentation-only refinement of the two UI apps. (1) The Next.js operator/auditor console (`frontend/`) is modernized **within** its declared identity (`.claude/rules/design.md`): not a re-skin but a sharpening — a fuller type/rhythm, spacing, and elevation token system extending `tokens.css`, sticky table headers, refined row affordances, loading skeletons on async surfaces, consistent action-inviting empty states and fix-stating error states, a consistent focus-visible treatment, and a cleaner nav shell, all keeping the strict functional monochrome and the 3px status rail (color stays reserved for state and diff). (2) The mock business app (`mock_app/`, Section 2) receives a CSS/template-only restyle into a credible contemporary light-theme back-office SaaS look; it represents an external legacy app without APIs and must NOT visually resemble the BrowserPilot console — the contrast in identity is intentional.
+
+No new API routes, no schema, contract, or configuration changes, no behavioral or logic changes to either app. `tokens.css` and `.claude/rules/design.md` remain the single source of truth and are amended by this feature, not bypassed. The existing 585-case QA suite (Section 2's `docs/qa/browserpilot-mvp_test_cases.md`) must pass unmodified — any test change forced by this feature is a defect of this feature, not an outcome.
+
+### 3.2 User Stories
+
+- As an operator (Olivia), I want the console to present task, approval, and audit data with clear hierarchy, sticky headers, and immediate loading feedback, so that I can scan queues and decide approvals quickly and correctly.
+- As an operator, I want every load failure to state what went wrong and what to do, and every empty result to state its scope and invite the next action, so that I never mistake "the data did not load" for "there is nothing here".
+- As an auditor (Rita), I want *proposed* vs *approved* vs *verified-by-database* to stay unmistakable at a glance, with hashes, ids, and values in tabular mono, so that evidence review stays fast and precise.
+- As a platform developer (Dev), I want the mock app to remain a visually distinct external target with frozen DOM selectors, so that browser automation and the E2E suites are unaffected by a restyle.
+
+### 3.3 Scope
+
+**In scope:** the console token system (`tokens.css`), global utilities (`globals.css`), components and pages at class level; the mock app's template CSS layer; the `.claude/rules/design.md` amendment; a before/after visual-evidence set.
+**Out of scope:** any endpoint, database schema, `contracts/`, state-machine, policy, worker, or model-path change; DOM-structure changes in either app (beyond purely additive, test-invisible class hooks in the mock app per FR-80); behavioral changes; new dependencies or webfonts.
+
+### 3.4 Functional Requirements
+
+**Console**
+
+- **FR-69:** `tokens.css` SHALL be extended with a named spacing scale, a type/rhythm scale, and elevation tokens consistent with the existing surface pairs; all new/changed console styling SHALL reference tokens — raw hex/rgb colors outside `tokens.css` and magic spacing literals outside the existing `globals.css` utilities remain a defect (design.md ban-list, extended).
+- **FR-70:** The type scale SHALL remain in the declared 12–18 px band and extend the existing roles (12 px mono data, 13 px body, 14 px emphasis, 16 px page titles, 13 px uppercase section labels) into a complete rhythm via line-height and section-spacing tokens; every id, hash, timestamp and amount SHALL keep `font-variant-numeric: tabular-nums`.
+- **FR-71:** Every console route listed in design.md §Preview — `/login`, `/tasks`, `/tasks/new`, `/tasks/<id>`, `/tasks/<id>/verification`, `/approvals`, `/approvals/<id>`, `/audit` — SHALL adopt the extended token system; visuals come from tokens and `globals.css` utility classes only (inline `style` attributes stay structurally impossible under the CSP).
+- **FR-72:** Data tables on `/tasks`, `/approvals`, `/audit`, and the verification-check table SHALL have sticky column headers within their scroll containers; the 3px status rail (design.md signature element) stays the primary per-row state affordance, with row hover/selection affordances refined at class level only. Rail and badge color semantics do not change.
+- **FR-73:** Async console surfaces (task list, task detail/step trail per FR-41, approval queue and detail, audit log, verification report) SHALL render a loading skeleton instead of blank space on initial fetch. Skeletons use surface tokens only and are replaced by content instantly — nothing animates data arrival; only the skeleton's own pending indicator may animate, within the motion tokens and disabled under `prefers-reduced-motion`.
+- **FR-74:** Every list/trail surface SHALL have a consistent refined empty state that invites the relevant action where one exists (e.g. "New task" on an empty task list); the approvals empty state SHALL state the actual query scope, per the invariant established for TC-20.10.
+- **FR-75:** Product invariant restated as a UI requirement: a load failure SHALL NEVER render as an empty list, an empty step trail, a blank verification section, or an "unknown" verdict. Every async surface SHALL present an error state on failed load that names the failure and its fix (retry control and what to check), consistent with the FR-48 failure-reason presentation already in place.
+- **FR-76:** All interactive elements SHALL share one focus-visible treatment (the existing `2px solid var(--accent)` outline or a token equivalent); no rule added by this feature may remove or weaken `:focus-visible` styling.
+- **FR-77:** The nav shell (skip link, `Nav`, page header) SHALL be refined visually only, preserving the documented DOM-order invariant: nav stays after `main` in the DOM and is lifted with flex `order`, keeping tab order skip-link → table/content first (TC-23.1).
+- **FR-78:** Console DOM contracts SHALL stay stable: no changes to ids, roles, accessible names, or text content asserted by the QA suite; changes are class- and CSS-level. Component APIs stay unchanged unless purely additive; existing 585-TC assertions must not churn.
+
+**Mock app**
+
+- **FR-79:** Every mock-app template — dashboard, login, MFA, captcha, denied, and the customers/jobs/invoices list, new, and detail pages — SHALL be restyled to a credible contemporary light-theme back-office SaaS look, CSS/template-only. The CSS SHALL live in `base.html`'s `<style>` block (optionally assembled from Jinja style partials included so they render inline at template-render time — no new routes, mounts, or static-file handling).
+- **FR-80:** Hard constraint — mock-app DOM is frozen: all visible text, element ids, form `name` attributes, and existing classes SHALL be unchanged (header nav links, `table`/`th`/`td` structures, the `#q` search input, `.alert`, `.field-error`, `nav.pager`, the `<dt>`/`<dd>` detail pairs, pagination link markup, and the `injected` note). Only `<style>` content may change; a purely additive class hook is allowed only when no frozen selector can express the rule, and it MUST be invisible to tests — no existing selector's meaning changes. Any change under `tests/` attributable to the restyle is a DEFECT of this feature, not acceptable.
+- **FR-81:** The mock app's visual identity SHALL be clearly distinct from the BrowserPilot console (light theme, its own palette; the difference is deliberate — it is an external target). Its existing semantic indicators (`.alert`, `.field-error`) SHALL stay perceivable and meet AA contrast.
+
+**Governance**
+
+- **FR-82:** `.claude/rules/design.md` and `tokens.css` SHALL be amended together within this feature to record the extended scales and the new patterns (skeletons, empty/error states, sticky headers); the two documents MUST stay in agreement and no parallel token system may be introduced.
+
+### 3.5 Non-Functional Requirements
+
+- **NFR-19:** Zero new dependencies: no npm or pip additions, and no webfonts — `--font-sans`/`--font-mono` system stacks are unchanged (offline/CSP constraint); the mock app uses system stacks likewise.
+- **NFR-20:** No visible runtime cost: polling is unchanged (FR-41, NFR-17 budgets untouched — skeletons cover initial fetch only and introduce no new fetch path); no behavioral JS changes beyond class-level rendering; no new hydration warnings and no introduced cumulative layout shift on the listed routes.
+- **NFR-21:** Accessibility: both apps SHALL meet WCAG 2.1 AA contrast for all text and state indicators — the console's reserved state colors against the monochrome dark surfaces, and the mock app's light theme; existing axe-core checks stay green with zero new violations on the listed routes; all controls remain keyboard-only operable with the FR-76 treatment.
+- **NFR-22:** Reduced motion: `prefers-reduced-motion` disables every motion this feature adds, including skeleton indicators (the existing global rule extends to new keyframes).
+- **NFR-23:** Responsive: every console route in design.md §Preview and every mock-app page SHALL render without page-level horizontal scroll down to a 375 px viewport (a table may scroll inside its own container).
+- **NFR-24:** Test-suite integrity: the existing suite — the 585 QA cases, Playwright, vitest, axe-core, and `make lint` — SHALL pass with zero modifications to files under `tests/` and `docs/qa/` (FR-78, FR-80).
+
+### 3.6 Acceptance Criteria
+
+- **AC-31 (visual-evidence chain):** Before/after screenshots of both apps are captured and committed under `docs/design/ui-modernization/`: the eight console routes at 1280 px and at 375 px, and the mock-app dashboard, customers list/detail, jobs list/detail, invoices list/detail, and login at 1280 px; the "before" set is taken from the branch base (58e14d6).
+- **AC-32:** `make lint` plus the full existing suite (unit/con/db via `make test-fast`, and the INT/E2E/UI tiers, including TC-23.1 tab order and TC-20.10 scope-aware empty state) pass on this branch with no test-file diffs (FR-78, FR-80, NFR-24).
+- **AC-33:** Static grep of the diff: no raw hex colors or `style=` attributes in frontend changes outside `tokens.css`/`globals.css`; the mock-app template diff contains only `<style>`/inline-part changes plus any FR-80-justified additive hooks, and no router/module file changed.
+- **AC-34:** An axe-core run on each listed console route reports zero new violations, and the computed foreground/background pairs (body text on surfaces, each state color on its tint and on the base background, mock-app text and state colors) are recorded at ≥ 4.5:1 (body) / ≥ 3:1 (large text and UI components) in both themes (NFR-21).
+- **AC-35:** With the API failed (stopped or returning 500) at initial load on each async surface (task list, task detail step trail, approval queue and detail, audit log, verification report), the FR-75 error state renders with its fix, and no empty-state markup is present — proven by E2E using the existing fault-injection facilities.
+- **AC-36:** A keyboard-only walkthrough (login → submit task → approve → open verification report) completes with focus order matching the skip-link → content invariant (FR-77).
+- **AC-37:** Loading skeletons, action-inviting empty states, and fix-stating error states render on every surface named in FR-73–75; a reduced-motion capture confirms no animation runs, including skeleton indicators (FR-73, NFR-22).
+- **AC-38:** The design.md amendment is committed, and every token it names is defined in `tokens.css` and vice versa (FR-82).
+
+### 3.7 Affected Endpoints
+
+None. No new or changed endpoints in BrowserPilot or the mock app (FR-79 explicitly forbids adding a mount or route to serve CSS).
+
+### 3.8 Schema Changes
+
+None. No database, migration, contract, or configuration changes.
+
+### 3.9 UI Changes
+
+- Console: `frontend/src/styles/tokens.css` (extended scales), `frontend/src/app/globals.css` (utilities: sticky headers, skeleton, empty/error states, focus, nav shell), the components in `frontend/src/components/` (`Nav`, `StatusBadge`, `StepTimeline`, `ApprovalCard`, `ValueCell`, `HashDisplay`, `SecretChip`, `FlagChip`, `PollStatus`, `VerificationReportView`, `Fr48Code`), and class-level refinements on the pages for all eight routes under `frontend/src/app/`.
+- Mock app: `mock_app/src/mock_app/ui/templates/base.html` (`<style>` block) and optional inline-rendered style partials under `mock_app/src/mock_app/ui/templates/`; no other file changes.
+- Governance: `.claude/rules/design.md` amendment; evidence set under `docs/design/ui-modernization/`.
+
+---
+
 <!-- New feature sections will be appended here by the prd-writer agent -->
