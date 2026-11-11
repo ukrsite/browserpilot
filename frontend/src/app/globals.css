@@ -109,6 +109,30 @@ table.grid tbody tr.rail-err > td:first-child { border-left-color: var(--state-e
 table.grid tbody tr.rail-info > td:first-child { border-left-color: var(--state-info); }
 table.grid tbody tr.rail-neutral > td:first-child { border-left-color: var(--state-neutral); }
 
+/* ---- list surfaces (ui-modernization S1) ---- */
+/* Scroll container + sticky headers: the header row stays pinned while the body scrolls. With
+   border-collapse a scrolled sticky th would lose its border, so the divider is repainted as an
+   inset shadow on the th itself (same token, same line). */
+.table-scroll { overflow: auto; max-height: 70vh; }
+.table-scroll table.grid th {
+  position: sticky; top: 0; z-index: 2;
+  background: var(--surface-raised);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+/* Loading placeholder — token-only shapes (CSP forbids inline styles); aria-busy is set on the
+   element itself. Pulse is a loading affordance, not data arrival (design.md motion rule). */
+.skeleton {
+  display: block; width: 100%; min-height: 20px;
+  background: var(--surface-sunken); border: 1px solid var(--border); border-radius: 4px;
+  animation: skeleton-pulse var(--duration-slow) var(--ease-in-out) infinite alternate;
+}
+@keyframes skeleton-pulse { from { opacity: 1; } to { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+.empty-state { padding: 16px 8px; color: var(--on-surface-muted); text-align: center; }
+/* Error fingerprint: the status rail in the error state color, so a failed load reads as
+   machine-state, never as an empty list. Composes with .error-banner. */
+.error-state { border-left: var(--rail) solid var(--state-err); }
+
 /* ---- badges & chips ---- */
 .badge {
   display: inline-block; border-radius: 999px; padding: 1px 8px;

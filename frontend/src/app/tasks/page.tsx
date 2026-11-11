@@ -32,7 +32,7 @@ export default function TasksPage(): ReactNode {
     return (
       <div className="stack">
         <h1>Tasks</h1>
-        <p role="alert" className="error-banner">
+        <p role="alert" className="error-banner error-state">
           <code className="chip">{failed}</code> The console could not load the task list — this is
           not an empty queue.
         </p>
@@ -48,8 +48,9 @@ export default function TasksPage(): ReactNode {
       <h1>Tasks</h1>
       <PollStatus state={polling} />
       {!tasks ? (
-        <p className="muted">Loading…</p>
+        <div className="skeleton" aria-busy="true" />
       ) : (
+        <div className="table-scroll">
         <table className="grid" id="task-list">
           <caption className="muted label">Task list</caption>
           <thead>
@@ -101,6 +102,7 @@ export default function TasksPage(): ReactNode {
             ) : null}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );
