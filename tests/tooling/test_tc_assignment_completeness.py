@@ -111,10 +111,11 @@ def report_sources() -> list[list[str]]:
     return sections(assignment_text()).get("Report sources", [])[1:]
 
 
-# The QA doc's documented inventory size (§7 "Case counts": Total: 90 TCs). Appending a TC to
+# The QA doc's documented inventory size (§7 "Case counts": Total: 91 TCs). Appending a TC to
 # the QA doc must land with an assignment-doc update in the same change, so pinning the count
 # here is the hair-trigger that forces that — bump it together with the QA §7 total.
-QA_TC_TOTAL = 90
+# 90→91: S8a amendment (2026-11-11) added TC-1.12 alongside the QA §7 bump, same commit.
+QA_TC_TOTAL = 91
 
 
 def test_qa_inventory_wellformed() -> None:

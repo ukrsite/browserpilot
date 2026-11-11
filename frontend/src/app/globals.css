@@ -56,6 +56,9 @@ label { color: var(--on-surface-muted); }
   border-bottom: 1px solid var(--border);
 }
 .nav .spacer { flex: 1; }
+/* The header's flex gap above reaches only its DIRECT children; the inner <nav> is a block, so its
+   links rendered flush ("TasksNew taskApprovals…"). Lay them out with the same 14px rhythm (S8a, TC-1.12). */
+.nav nav { display: flex; align-items: center; gap: 14px; }
 .skip-link {
   position: absolute; left: -9999px; top: 0;
   background: var(--surface-raised); padding: 6px 10px; border-radius: 4px; z-index: 10;
@@ -88,6 +91,9 @@ label { color: var(--on-surface-muted); }
 
 /* ---- tables ---- */
 table.grid { border-collapse: collapse; width: 100%; }
+/* Chromium centers <caption> by default (-webkit-center); left-align it so an uppercase section
+   title never floats mid-page over a left-aligned column (S8a, TC-1.12). */
+caption { text-align: left; }
 table.grid th {
   text-align: left; font-weight: 600; color: var(--on-surface-muted);
   font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;

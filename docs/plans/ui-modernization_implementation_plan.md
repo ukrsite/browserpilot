@@ -1,6 +1,6 @@
 # Implementation Plan — ui-modernization (feat/ui-modernization, base 58e14d6)
 
-> PRD §3 (FR-69…FR-82, NFR-19…NFR-24, AC-31…AC-38). Use cases UC-1…UC-12. QA: docs/qa/ui-modernization_test_cases.md (90 TCs). Architecture review: PASS-WITH-CONDITIONS (docs/plans/ui-modernization_architecture_review.md) — conditions 1–7 and rulings 2a/2b/3/4/5/6 are binding.
+> PRD §3 (FR-69…FR-82, NFR-19…NFR-24, AC-31…AC-38). Use cases UC-1…UC-12. QA: docs/qa/ui-modernization_test_cases.md (91 TCs — 90 planned + TC-1.12 added by the S8a amendment). Architecture review: PASS-WITH-CONDITIONS (docs/plans/ui-modernization_architecture_review.md) — conditions 1–7 and rulings 2a/2b/3/4/5/6 are binding.
 
 ## Deliverables checklist
 
@@ -88,6 +88,14 @@
 - Done when: coverage exits 0; new + evidence green zero-diff; `make down` clean.
 - Pre-review: none. Depends: S1, S2.
 
+### Slice 8a — Console shell polish (amendment — user design review 2026-11-11)
+- **Wave:** 4, strictly BEFORE S8: S8's after-set captures must show the fixed shell (an output dependency, same reasoning as S8's own wave move).
+- Covers UC-1 (the two presentation defects visible in the review screenshots). TCs: TC-1.12 (new QA row; §7 total 90→91 and the completeness pin co-bump land in this slice's commit).
+- Files: `frontend/src/app/globals.css` [modify, ADDITIVE ONLY — two rules: `.nav nav { display: flex; align-items: center; gap: 14px; }` (the header's 14px flex gap reaches only its DIRECT children; the inner `<nav>` was a plain block, so links rendered flush — "TasksNew taskApprovals") and `caption { text-align: left; }` (Chromium centers `<caption>` by default — computed `-webkit-center` — so the uppercase title floated mid-page over a left-aligned table). DOM stays frozen per the 2026-11-11 scope decision], `frontend/tests/e2e/modernization_polish.spec.ts` [new; three `[TC-1.12]` legs: computed flex layout + link bounding boxes (operator, 1280 px), caption text-align + Range-vs-th-left run position (auditor, 1280 px and 375 px), and a `git diff --exit-code` guard leg proving `Nav.tsx`/`tasks/page.tsx` stay untouched (passes at red — declared characterization)], `frontend/src/components/Nav.tsx` + `frontend/src/app/tasks/page.tsx` [READ-ONLY — zero-diff guard], `docs/qa/ui-modernization_test_cases.md` [TC-1.12 row, §4/FR-71 maps, §7 counts], `docs/plans/ui-modernization_tc_assignment.md` [S8a rows + 91 prose], `tests/tooling/test_tc_assignment_completeness.py` [QA_TC_TOTAL 90→91, same commit as the QA §7 bump — that file's own hair-trigger comment], this plan file [this section + §2/§3 mirror lines].
+- Verify: `export COMPOSE_PROJECT_NAME=bp-s8a-$(date +%s); trap 'make down' EXIT`; `make up-test`; bootstrap (§0.5-4); `rm -f reports/pw-s8a.json`; `PLAYWRIGHT_JSON_OUTPUT_NAME=../reports/pw-s8a.json npm --prefix frontend run test:ui -- tests/e2e/modernization_polish.spec.ts --reporter=json` (consumed); `npm --prefix frontend run test:ui -- tests/e2e/task_list.spec.ts tests/e2e/load_failures.spec.ts tests/e2e/a11y.spec.ts tests/e2e/modernization_nav.spec.ts` (existing specs UNMODIFIED, unconsumed — §0.5-2 leg-completeness: globals.css touches the nav shell and the tasks table surface these legs cover; `task_list.spec.ts` additionally proves the S1 caption row is byte-stable, `6c47693` touched the same page); `uv run python scripts/check_tc_coverage.py S8a --assignment docs/plans/ui-modernization_tc_assignment.md --playwright-json reports/pw-s8a.json`; static: frontend typecheck + eslint + vitest + `make lint`.
+- Done when: coverage exits 0; all three polish legs green; the two DOM files show zero diff; `make down` clean.
+- Pre-review: none (two additive class-level CSS rules; token/ban-list neutral). Depends: S1, S7 (the shell whose gap the fix completes).
+
 ### Slice 8 — Visual-evidence chain
 - **Wave:** 4
 - Covers UC-12 (primary, EC2), UC-10 (EC1 groundwork). TCs: TC-12.1, TC-12.2.
@@ -102,7 +110,7 @@
 - Covers UC-1 (residual), UC-2 (A1/A2/E1 residual), UC-5 (whole), UC-10 (runtime half, A1, EC1, EC3), UC-11 (AC-35 matrix), UC-12 (steps 2–3). TCs: TC-1.1, TC-1.2, TC-1.3, TC-1.5, TC-1.9, TC-1.10, TC-1.11, TC-2.4, TC-2.5, TC-2.6, TC-2.8, TC-5.1–5.5, TC-10.3, TC-10.5, TC-10.6, TC-10.7, TC-10.9, TC-10.11, TC-11.1, TC-11.2, TC-11.4, TC-11.5, TC-12.3, TC-12.4.
 - Files: `frontend/tests/e2e/modernization_cross_surface.spec.ts`, `frontend/tests/e2e/modernization_mock_identity.spec.ts`, `frontend/tests/e2e/a11y_diff_axe.spec.ts`, `tests/mock_app/test_worker_visibility_baseline.py` [all new; discrete `[TC-x.y]` titles per §0.5]. Suite-refs: TC-10.5's case re-asserts a task-through-SUCCEEDED mock-side outcome + zero-diff on the named mvp legs; TC-10.3's and TC-10.9's tagged cases live in `tests/mock_app/test_worker_visibility_baseline.py` and CHECK the S8-produced `docs/design/ui-modernization/baselines/worker.json` against the branch stack via the SP/BASE/SQLX fixtures (same mechanics as S8's record mode, inverted assertion; loop 4 BLOCKER-2) + zero-diff on tests/integration/scan/test_determinism.py; TC-1.1/TC-1.3 satisfied ONLY by new-spec tags (§0.5-3, the mvp tokens in session.spec.ts never enter a consumed report here).
 - Verify: `export COMPOSE_PROJECT_NAME=bp-s9-$(date +%s); trap 'make down' EXIT`; `make up-test`; bootstrap (§0.5-4); `rm -f reports/pw-s9.json reports/junit-s9.xml`; `PLAYWRIGHT_JSON_OUTPUT_NAME=../reports/pw-s9.json npm --prefix frontend run test:ui -- tests/e2e/modernization_cross_surface.spec.ts tests/e2e/modernization_mock_identity.spec.ts tests/e2e/a11y_diff_axe.spec.ts --reporter=json` (consumed); `npm --prefix frontend run test:ui -- tests/e2e/a11y.spec.ts tests/e2e/load_failures.spec.ts tests/e2e/task_list.spec.ts tests/e2e/task_detail.spec.ts tests/e2e/task_live.spec.ts tests/e2e/verification.spec.ts tests/e2e/approval_queue.spec.ts tests/e2e/audit.spec.ts tests/e2e/session.spec.ts tests/e2e/task_new.spec.ts tests/e2e/xss.spec.ts tests/e2e/escaping.spec.ts` (existing UNMODIFIED, unconsumed, conditions 5–6 — ALL twelve pre-existing e2e specs, the terminal-slice complete set per §0.5-2; loops 3–4 WARNING-3d); `uv run pytest tests/mock_app/test_worker_visibility_baseline.py -x --junitxml=reports/junit-s9.xml`; `uv run pytest tests/mock_app -x` (mock-side mvp legs incl. test_mock_ui_and_faults.py as regression evidence, unconsumed, §0.5-2); `uv run pytest tests/integration/scan/test_determinism.py tests/integration/core/test_audit_api_surfaces.py tests/e2e/test_acceptance.py -x` (named mvp legs as regression evidence, unconsumed; full mvp sweep re-runs unmodified at merge-ready Gate 5); `make tracer`; `check_tc_coverage.py S9 --assignment … --junit reports/junit-s9.xml --playwright-json reports/pw-s9.json`.
-- Done when: coverage exits 0; every listed TC passes; S1's `tests/tooling/test_tc_assignment_completeness.py` still green (exactly-once 90/90 across S1–S9 — mechanically owned there, loop 3 INFO-6); `make down` clean.
+- Done when: coverage exits 0; every listed TC passes; S1's `tests/tooling/test_tc_assignment_completeness.py` still green (exactly-once 91/91 across S1–S9 + the S8a amendment — mechanically owned there, loop 3 INFO-6); `make down` clean.
 - Pre-review: none. Depends: S1–S8.
 
 ## 2. Wave summary
@@ -110,14 +118,14 @@
 - **Wave 1:** S1 (tracer)
 - **Wave 2:** S2 ∥ S3 (disjoint trees)
 - **Wave 3:** S4 ∥ S5 ∥ S6 ∥ S7 (disjoint files; globals.css owned by S7 only)
-- **Wave 4:** S8 (depends on S4–S7 output, not just files)
+- **Wave 4:** S8a → S8 (amendment first — S8's after-set must capture the fixed shell; S8 itself depends on S4–S7 output, not just files)
 - **Wave 5:** S9 (depends on S8 artifacts)
 
-## 3. TC assignment (exactly-once, 90/90)
+## 3. TC assignment (exactly-once, 91/91 — incl. amendment S8a)
 
 Canonical machine-readable form lives in `docs/plans/ui-modernization_tc_assignment.md` (Slice 1); this section is its human-readable mirror.
 
-S1: TC-2.1–2.3, 2.7 · S2: TC-1.6, 10.4, 12.5–12.7 · S3: TC-10.1, 10.2, 10.8, 10.10 · S4: TC-4.1–4.12 · S5: TC-3.1–3.8, 7.1–7.6, 11.3 · S6: TC-1.7, 1.8, 6.1–6.8, 8.1–8.3, 9.1–9.6 · S7: TC-1.4 · S8: TC-12.1, 12.2 · S9: TC-1.1–1.3, 1.5, 1.9–1.11, 2.4–2.6, 2.8, 5.1–5.5, 10.3, 10.5–10.7, 10.9, 10.11, 11.1, 11.2, 11.4, 11.5, 12.3, 12.4.
+S1: TC-2.1–2.3, 2.7 · S2: TC-1.6, 10.4, 12.5–12.7 · S3: TC-10.1, 10.2, 10.8, 10.10 · S4: TC-4.1–4.12 · S5: TC-3.1–3.8, 7.1–7.6, 11.3 · S6: TC-1.7, 1.8, 6.1–6.8, 8.1–8.3, 9.1–9.6 · S7: TC-1.4 · S8a: TC-1.12 · S8: TC-12.1, 12.2 · S9: TC-1.1–1.3, 1.5, 1.9–1.11, 2.4–2.6, 2.8, 5.1–5.5, 10.3, 10.5–10.7, 10.9, 10.11, 11.1, 11.2, 11.4, 11.5, 12.3, 12.4.
 
 ## 4. Acceptance criteria
 

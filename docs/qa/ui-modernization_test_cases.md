@@ -82,6 +82,7 @@ Assert on DOM/CSSOM (computed styles, selectors, counts, visible text), byte-lev
 | TC-1.9 | UC-1-EC1 | Viewport 375×812, each of the eight routes | `document.documentElement.scrollWidth ≤ 375`: no page-level horizontal scroll; any table scrolls inside its own container (`overflow-x` on the container only) | UI | T1 | NFR-23 | UI |
 | TC-1.10 | UC-1-EC2 | Per route, compute foreground/background contrast from computed styles (body-on-surface; each of `--state-ok/warn/err/info` with its `-on` partner on its tint and on the base background) | Ratios ≥ 4.5:1 (body) and ≥ 3:1 (large text, UI components) recorded as a machine-readable artifact consumed by AC-34; any pair below threshold fails | UI | T1 | NFR-21, AC-34 | UI |
 | TC-1.11 | UC-1-EC3 | Open `/tasks` and a live `/tasks/<id>`; record all network requests for 12 s; count per-endpoint cadence | Identical request pattern to pre-feature baseline: 2 s polling on live surfaces, no new fetch path, no request to any route absent at 58e14d6; TC-19.11 (mvp) passes UNMODIFIED | UI | T1 | NFR-20 | UI, SP:NEW |
+| TC-1.12 | UC-1 | Console shell polish (S8a amendment): operator on `/tasks` at 1280 px — read `header.nav nav`'s computed `display`/`column-gap` and the five link bounding boxes; auditor on `/tasks` — read the table `<caption>`'s computed `text-align` and its text-run left offset (Range) against the first `th`, at 1280 px and 375 px | The inner nav lays out as a flex row with the 14 px header rhythm gap and no adjacent link boxes touch; the caption computes `left` and its text run starts within 2 px of the table's left edge at both widths — nav links never render flush against each other, and the uppercase section title never floats centered over a left-aligned table | UI | T1 | FR-71 | UI |
 
 ### 3.2 UC-2 Task list (skeleton, sticky header, rows)
 
@@ -223,7 +224,7 @@ Assert on DOM/CSSOM (computed styles, selectors, counts, visible text), byte-lev
 
 | Scenario | TCs |
 |---|---|
-| UC-1 primary (steps 1–5) | 1.1, 1.2, 1.3, 1.4, 1.5 |
+| UC-1 primary (steps 1–5) | 1.1, 1.2, 1.3, 1.4, 1.5, 1.12 |
 | UC-1-A1 | 1.8 |
 | UC-1-A2 | 1.6 |
 | UC-1-E1 | 1.7 |
@@ -277,7 +278,7 @@ All 12 primary flows, 11 alternative flows, 17 error flows and 22 edge cases of 
 |---|---|---|---|---|
 | FR-69 | 1.1, 1.6, 12.5, 12.6 | | FR-76 | 5.2, 5.3, 8.1 |
 | FR-70 | 1.2, 1.3, 6.3, 8.1 | | FR-77 | 1.4, 5.1 |
-| FR-71 | 1.1, 1.3, 8.1, 9.1 | | FR-78 | 1.7, 1.8, 2.2, 3.2–3.4, 4.2–4.12, 6, 7, 8.3, 9, 10.5, 5.5 |
+| FR-71 | 1.1, 1.3, 1.12, 8.1, 9.1 | | FR-78 | 1.7, 1.8, 2.2, 3.2–3.4, 4.2–4.12, 6, 7, 8.3, 9, 10.5, 5.5 |
 | FR-72 | 1.5, 2.3, 4.2, 6.2, 7.2 | | FR-79 | 10.6–10.10 |
 | FR-73 | 2.1, 2.5, 3.1, 4.1, 4.12, 6.1, 7.1, 11.2, 12.4 | | FR-80 | 10.1–10.5, 10.9, 10.10, 10.11 |
 | FR-74 | 2.7, 4.9, 6.7, 11.4 | | FR-81 | 10.6, 10.7 |
@@ -300,6 +301,6 @@ All 12 primary flows, 11 alternative flows, 17 error flows and 22 edge cases of 
 
 ## 7. Case counts
 
-- **Total: 90 TCs** — UC-1: 11, UC-2: 8, UC-3: 8, UC-4: 12, UC-5: 5, UC-6: 8, UC-7: 6, UC-8: 3, UC-9: 6, UC-10: 11, UC-11: 5, UC-12: 7.
-- **By tier:** **T0: 4** (1.6, 10.2, 12.5, 12.6) · **T1: 79** · **T2: 6** (2.8, 10.3, 10.5, 10.7, 10.9, 12.4) · **T3: 1** (12.1).
-- **New-file tests:** 1 Python module (`tests/mock_app/test_frozen_dom_inventory.py` — TC-10.1/10.2), N vitest/Playwright files under `frontend/tests/` (TC-1.1–1.5, 1.9–1.11, 2.1/2.3/2.5/2.7/2.8, 3.1/3.5, 4.12, 5.1–5.4, 6.1/6.2/6.7, 7.1, 9.1–9.6, 10.4/10.6–10.11, 11.1–11.5, 12.1–12.7); the rest are suite-reference (zero-diff) cases resolved by TC-10.4's gate.
+- **Total: 91 TCs** — UC-1: 12, UC-2: 8, UC-3: 8, UC-4: 12, UC-5: 5, UC-6: 8, UC-7: 6, UC-8: 3, UC-9: 6, UC-10: 11, UC-11: 5, UC-12: 7.
+- **By tier:** **T0: 4** (1.6, 10.2, 12.5, 12.6) · **T1: 80** · **T2: 6** (2.8, 10.3, 10.5, 10.7, 10.9, 12.4) · **T3: 1** (12.1).
+- **New-file tests:** 1 Python module (`tests/mock_app/test_frozen_dom_inventory.py` — TC-10.1/10.2), N vitest/Playwright files under `frontend/tests/` (TC-1.1–1.5, 1.9–1.12, 2.1/2.3/2.5/2.7/2.8, 3.1/3.5, 4.12, 5.1–5.4, 6.1/6.2/6.7, 7.1, 9.1–9.6, 10.4/10.6–10.11, 11.1–11.5, 12.1–12.7); the rest are suite-reference (zero-diff) cases resolved by TC-10.4's gate.
