@@ -5,6 +5,9 @@ import { fmtDateTime, outcomeLabel, scalarText, withWhitespaceMarkers } from "@/
 // The independent verifier's report (TC-22.x): verdict, every check with expected vs actual (with
 // visible-whitespace markers where the value differs only by whitespace), per-check attempts, and
 // the safety banner when the verifier caught a non-draft mutation (never rendered otherwise).
+// ui-modernization S5: the checks table sits in the shared .table-scroll utility so long reports
+// scroll with a sticky header row (FR-72) and column labels stay readable. Everything below is
+// class-level: all ids, roles, text and the whitespace-marker rendering are byte-identical.
 export function VerificationReportView({ report }: { report: VerificationReport }): ReactNode {
   const passed = report.overall === "pass";
   return (
@@ -23,50 +26,52 @@ export function VerificationReportView({ report }: { report: VerificationReport 
         {fmtDateTime(report.completed_at)}
       </p>
       <ScopeLine scope={report.scope} />
-      <table className="grid">
-        <thead>
-          <tr>
-            <th>Record</th>
-            <th>Check</th>
-            <th>Status</th>
-            <th>Expected</th>
-            <th>Actual</th>
-            <th>Attempts</th>
-          </tr>
-        </thead>
-        <tbody>
-          {report.checks.map((c, i) => (
-            <tr key={i} className="check-row">
-              <td>{c.record ?? "—"}</td>
-              <td>
-                <code className="mono">{c.check}</code>
-              </td>
-              <td>
-                <span className={c.status === "pass" ? "badge badge-ok" : "badge badge-err"}>{c.status}</span>
-              </td>
-              <td data-testid="check-expected">{renderCheckValue(c.expected)}</td>
-              <td data-testid="check-actual">{renderCheckValue(c.actual)}</td>
-              <td>
-                {c.attempts.length > 0 ? (
-                  <ul className="attempt-list">
-                    {c.attempts.map((a, j) => (
-                      <li key={j} data-testid="attempt-row">
-                        <span className="row">
-                          <span>{fmtDateTime(a.at)}</span>
-                          <span className="chip">{outcomeLabel(a.outcome)}</span>
-                          {a.detail ? <span className="muted">{a.detail}</span> : null}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <span className="muted">—</span>
-                )}
-              </td>
+      <div className="table-scroll">
+        <table className="grid">
+          <thead>
+            <tr>
+              <th>Record</th>
+              <th>Check</th>
+              <th>Status</th>
+              <th>Expected</th>
+              <th>Actual</th>
+              <th>Attempts</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {report.checks.map((c, i) => (
+              <tr key={i} className="check-row">
+                <td>{c.record ?? "—"}</td>
+                <td>
+                  <code className="mono">{c.check}</code>
+                </td>
+                <td>
+                  <span className={c.status === "pass" ? "badge badge-ok" : "badge badge-err"}>{c.status}</span>
+                </td>
+                <td data-testid="check-expected">{renderCheckValue(c.expected)}</td>
+                <td data-testid="check-actual">{renderCheckValue(c.actual)}</td>
+                <td>
+                  {c.attempts.length > 0 ? (
+                    <ul className="attempt-list">
+                      {c.attempts.map((a, j) => (
+                        <li key={j} data-testid="attempt-row">
+                          <span className="row">
+                            <span>{fmtDateTime(a.at)}</span>
+                            <span className="chip">{outcomeLabel(a.outcome)}</span>
+                            {a.detail ? <span className="muted">{a.detail}</span> : null}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <span className="muted">—</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }
