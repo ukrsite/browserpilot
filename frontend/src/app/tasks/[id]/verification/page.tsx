@@ -2,6 +2,10 @@
 // Verification report view (TC-22.4/22.8): answers every task state — a real report for terminal
 // tasks, a pending panel while VERIFYING, and a plain "no report yet" line for tasks that never
 // reached verification. A 404 (no report on a terminal task) degrades to the same line.
+// ui-modernization S5: the load window uses the shared .skeleton (FR-73) and a failed load gets
+// the FR-75 .error-state rail fingerprint with a Retry control (a state bump re-running this
+// effect's fetch path — never a page reload); the copy keeps the failure/absent distinction the
+// contract requires. The pending and not-found states keep their existing specific treatments.
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -18,6 +22,7 @@ export default function VerificationPage(): ReactNode {
   const [state, setState] = useState<"loading" | "ready" | "pending" | "none">("loading");
   const [taskMissing, setTaskMissing] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -55,7 +60,14 @@ export default function VerificationPage(): ReactNode {
     return () => {
       active = false;
     };
-  }, [params.id]);
+  }, [params.id, attempt]);
+
+  function retry(): void {
+    // FR-75: retry bumps the fetch state and re-runs the existing effect path — no reload
+    setFailed(null);
+    setState("loading");
+    setAttempt((a) => a + 1);
+  }
 
   if (taskMissing) {
     return (
@@ -67,7 +79,17 @@ export default function VerificationPage(): ReactNode {
       </div>
     );
   }
-  if (state === "loading" && !failed) return <p className="muted">Loading verification report…</p>;
+  if (state === "loading" && !failed) {
+    return (
+      <div className="stack">
+        <h1 className="row">
+          Verification report {task ? <StatusBadge status={task.status} /> : null}
+        </h1>
+        <div className="skeleton" aria-busy="true" />
+        <div className="skeleton" aria-busy="true" />
+      </div>
+    );
+  }
 
   return (
     <div className="stack">
@@ -78,10 +100,16 @@ export default function VerificationPage(): ReactNode {
         <Link href={`/tasks/${params.id}`}>Back to task</Link>
       </p>
       {failed ? (
-        <p role="alert" className="error-banner">
-          <code className="chip">{failed}</code> The console could not load the verification
-          report — the verdict is unknown, not absent.
-        </p>
+        <>
+          <p role="alert" className="error-banner error-state">
+            <code className="chip">{failed}</code> The console could not load the verification
+            report — the verdict is unknown, not absent. Check that the API service is reachable,
+            then retry.
+          </p>
+          <p>
+            <button type="button" onClick={retry}>Retry</button>
+          </p>
+        </>
       ) : null}
       {state === "ready" && report ? <VerificationReportView report={report} /> : null}
       {state === "pending" ? (
@@ -89,7 +117,7 @@ export default function VerificationPage(): ReactNode {
           Verification pending — the verifier has not completed its checks yet.
         </p>
       ) : null}
-      {state === "none" ? <p className="muted">No verification report yet.</p> : null}
+      {state === "none" ? <p className="muted empty-state">No verification report yet.</p> : null}
     </div>
   );
 }

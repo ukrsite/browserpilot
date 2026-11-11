@@ -2,6 +2,11 @@
 // Task detail (TC-2.x / TC-6.2 / TC-14.2): header facts, the inline approval card while the task
 // waits, the step timeline, and 2-second polling (steps incremental by after_seq) that stops on
 // terminal states and survives an api outage via the poll status indicator.
+// ui-modernization S5: the first load uses the shared .skeleton (aria-busy, text-free — FR-73); a
+// failed first load gets the FR-75 .error-state rail fingerprint, fix copy and a Retry control
+// that bumps state through the existing fetch path (never a page reload). Polling failures change
+// nothing here — the loaded surface stays visible (TC-11.2 boundary); 404 keeps its specific
+// not-found treatment.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -56,15 +61,23 @@ export default function TaskDetailPage(): ReactNode {
     }
   }, [id]);
 
+  const handleError = useCallback((e: unknown): void => {
+    // a malformed/unreachable response must be visible, never a permanent loading state
+    if (e instanceof ApiFailure && e.status === 404) setNotFound(true);
+    else setFailed(e instanceof ApiFailure ? e.code : "RESPONSE_INVALID");
+  }, []);
+
   useEffect(() => {
     lastSeq.current = 0;
     setSteps([]);
-    void refresh().catch((e: unknown) => {
-      // a malformed/unreachable response must be visible, not a permanent "Loading task…"
-      if (e instanceof ApiFailure && e.status === 404) setNotFound(true);
-      else setFailed(e instanceof ApiFailure ? e.code : "RESPONSE_INVALID");
-    });
-  }, [refresh]);
+    void refresh().catch(handleError);
+  }, [refresh, handleError]);
+
+  function retry(): void {
+    // FR-75: retry is a state bump through the existing fetch path — never location.reload()
+    setFailed(null);
+    void refresh().catch(handleError);
+  }
 
   const tick = useCallback(async (): Promise<void> => {
     await refresh();
@@ -100,14 +113,26 @@ export default function TaskDetailPage(): ReactNode {
     return (
       <div className="stack">
         <h1>Task</h1>
-        <p role="alert" className="error-banner">
-          <code className="chip">{failed}</code> The console could not load this task.
+        <p role="alert" className="error-banner error-state">
+          <code className="chip">{failed}</code> The console could not load this task — this is a
+          load failure, not an empty step trail. Check that the API service is reachable, then
+          retry.
+        </p>
+        <p>
+          <button type="button" onClick={retry}>Retry</button>
         </p>
       </div>
     );
   }
   if (!task) {
-    return <p className="muted">Loading task…</p>;
+    return (
+      <div className="stack">
+        <h1>Task</h1>
+        <div className="skeleton" aria-busy="true" />
+        <div className="skeleton" aria-busy="true" />
+        <div className="skeleton" aria-busy="true" />
+      </div>
+    );
   }
 
   return (
