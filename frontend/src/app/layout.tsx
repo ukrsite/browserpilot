@@ -17,8 +17,9 @@ export default function RootLayout({ children }: { children: ReactNode }): React
     <html lang="en">
       <body>
         <SessionProvider>
-          {/* Nav renders after main in the DOM (visually on top via flex order) so the tab order
-              from the skip link reaches the table rows first — see TC-23.1. */}
+          {/* Nav renders AFTER main in the DOM (lifted visually on top by the flex `order` rule in
+              globals.css) so the tab sequence runs skip link → content → nav last — the FR-77
+              invariant: TC-23.1 (mvp), re-asserted by ui-modernization TC-1.4. */}
           <div className="shell">
             <main id="main">{children}</main>
             <Nav />
