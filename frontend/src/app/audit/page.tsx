@@ -34,6 +34,7 @@ function Trail(): ReactNode {
   const taskId = search.get("task_id") ?? "";
   const [events, setEvents] = useState<AuditEvent[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -58,7 +59,8 @@ function Trail(): ReactNode {
     return () => {
       active = false;
     };
-  }, [eventType, taskId]);
+    // attempt in the deps: the Retry button re-runs this same fetch — no reload, no new endpoint
+  }, [eventType, taskId, attempt]);
 
   function navigate(nextEvent: string): void {
     const q = new URLSearchParams();
@@ -112,47 +114,61 @@ function Trail(): ReactNode {
           {exportError}
         </p>
       ) : null}
+      {/* Tri-state chain (ui-modernization S6): failed → named error state with a working Retry;
+          pending → aria-busy skeleton; empty → the scope-aware empty line (literal unchanged,
+          TC-21.x/TC-S.28 evidence); content → the table inside the sticky-header scroll surface.
+          Exactly one of the four branches renders — a failed load never masquerades as empty. */}
       {failed ? (
-        <p role="alert" className="error-banner">
+        <p role="alert" className="error-banner error-state">
           <code className="chip">{failed}</code> The console could not load the audit trail — this is
-          not an empty trail.
+          not an empty trail.{" "}
+          <button
+            type="button"
+            onClick={() => {
+              setFailed(null);
+              setAttempt((a) => a + 1);
+            }}
+          >
+            Retry
+          </button>
         </p>
-      ) : null}
-      {!events ? (
-        failed ? null : (
-          <p className="muted">Loading…</p>
-        )
+      ) : !events ? (
+        <div className="skeleton" aria-busy="true" />
       ) : events.length === 0 ? (
-        <p className="muted">No audit events match.</p>
+        <p className="muted empty-state">No audit events match.</p>
       ) : (
-        <table className="grid audit-table">
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>Actor</th>
-              <th>Event</th>
-              <th>Payload</th>
-              <th>Hash</th>
-            </tr>
-          </thead>
-          <tbody>
-            {events.map((e) => (
-              <tr key={e.id}>
-                <td className="mono">{fmtDateTime(e.created_at)}</td>
-                <td>{e.actor_user?.username ?? e.actor}</td>
-                <td>
-                  <code className="mono">{e.event_type}</code>
-                </td>
-                <td>
-                  <PayloadView payload={e.payload} />
-                </td>
-                <td>
-                  <code className="mono">{e.hash}</code>
-                </td>
+        // tabIndex makes the capped-height wrapper a keyboard-reachable scroll region —
+        // axe scrollable-region-focusable (the trail can far exceed the 70vh cap)
+        <div className="table-scroll" tabIndex={0}>
+          <table className="grid audit-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Actor</th>
+                <th>Event</th>
+                <th>Payload</th>
+                <th>Hash</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {events.map((e) => (
+                <tr key={e.id}>
+                  <td className="mono">{fmtDateTime(e.created_at)}</td>
+                  <td>{e.actor_user?.username ?? e.actor}</td>
+                  <td>
+                    <code className="mono">{e.event_type}</code>
+                  </td>
+                  <td>
+                    <PayloadView payload={e.payload} />
+                  </td>
+                  <td>
+                    <code className="mono">{e.hash}</code>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );
@@ -179,7 +195,7 @@ function PayloadView({ payload }: { payload: Record<string, unknown> }): ReactNo
 
 export default function AuditPage(): ReactNode {
   return (
-    <Suspense fallback={<p className="muted">Loading…</p>}>
+    <Suspense fallback={<div className="skeleton" aria-busy="true" />}>
       <Trail />
     </Suspense>
   );
