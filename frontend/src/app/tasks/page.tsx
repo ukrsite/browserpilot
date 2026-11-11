@@ -50,7 +50,7 @@ export default function TasksPage(): ReactNode {
       {!tasks ? (
         <div className="skeleton" aria-busy="true" />
       ) : (
-        <div className="table-scroll">
+        <div className="table-scroll" tabIndex={0}>
         <table className="grid" id="task-list">
           <caption className="muted label">Task list</caption>
           <thead>

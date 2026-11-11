@@ -122,7 +122,7 @@ function Queue(): ReactNode {
             : "No active or decided approvals."}
         </p>
       ) : (
-        <div className="table-scroll">
+        <div className="table-scroll" tabIndex={0}>
         <table className="grid">
           <thead>
             <tr>
