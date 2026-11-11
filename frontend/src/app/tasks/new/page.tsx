@@ -98,13 +98,13 @@ export default function NewTaskPage(): ReactNode {
           </select>
         </p>
         {profilesFailed ? (
-          <p role="alert" className="error-banner">
+          <p role="alert" className="error-banner error-state">
             <code className="chip">{profilesFailed}</code> The console could not load the profile
             list — submitting will use the default profile.
           </p>
         ) : null}
         {error ? (
-          <p role="alert" className="error-banner">
+          <p role="alert" className="error-banner error-state">
             {error}
           </p>
         ) : null}

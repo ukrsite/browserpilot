@@ -33,6 +33,11 @@ export default function LoginPage(): ReactNode {
     } catch (err) {
       if (err instanceof ApiFailure && err.status === 401) {
         setError("Invalid username or password.");
+      } else if (err instanceof ApiFailure && err.status === 429) {
+        // The throttle envelope message ("Too many failed attempts. Try again later.") is
+        // enumeration-safe — identical for known and unknown users — so it can be shown verbatim;
+        // the Retry-After header itself stays a server-side contract (TC-9.4).
+        setError(err.message);
       } else {
         setError("Login failed. Try again.");
       }
@@ -61,7 +66,7 @@ export default function LoginPage(): ReactNode {
           <input id="password" name="password" type="password" autoComplete="current-password" required />
         </p>
         {error ? (
-          <p role="alert" className="error-banner">
+          <p role="alert" className="error-banner error-state">
             {error}
           </p>
         ) : null}
