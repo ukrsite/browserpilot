@@ -132,6 +132,7 @@ export function ApprovalCard({
         </p>
       ) : null}
 
+      <div className="table-scroll">
       <table className="grid fields-table">
         <thead>
           <tr>
@@ -148,6 +149,7 @@ export function ApprovalCard({
           ))}
         </tbody>
       </table>
+      </div>
 
       {approval.param_checks.length > 0 ? (
         <table className="grid">
@@ -192,7 +194,7 @@ export function ApprovalCard({
       {approval.status === "superseded" ? <p>This approval was replaced by a newer request.</p> : null}
 
       {error ? (
-        <div role="alert" className="error-banner">
+        <div role="alert" className="error-banner error-state">
           <code className="chip">{error.code}</code>
           <span>{error.message}</span>
         </div>

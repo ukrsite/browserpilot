@@ -2,6 +2,10 @@
 // Approval queue (TC-20.3/4/7): every row links to its detail page; the queue itself carries zero
 // mutating controls for both roles (decisions live on the detail card). A ?status= filter passes
 // through; an unknown value is refused by the API and echoed here by name.
+// ui-modernization S4: first-fetch skeleton (FR-73), .table-scroll sticky rails (FR-72), tri-state
+// utilities (FR-74/75) — a failed load shows the error fingerprint with fix copy and a retry
+// (state-bump re-run of the fetch effect; no polling, never location.reload()); the retry control
+// exists ONLY in the failed branch, so success and skeleton states keep zero buttons/forms.
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
@@ -19,6 +23,8 @@ function Queue(): ReactNode {
   const [items, setItems] = useState<ApprovalView[] | null>(null);
   const [unknown, setUnknown] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  // retry = state bump that re-runs the fetch effect below (pages have no polling here)
+  const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -56,9 +62,14 @@ function Queue(): ReactNode {
     return () => {
       active = false;
     };
-  }, [statusParam]);
+  }, [statusParam, nonce]);
 
   const options = useMemo(() => STATUSES.join(", "), []);
+
+  function retry(): void {
+    setFailed(null);
+    setNonce((n) => n + 1);
+  }
 
   function onSelect(value: string): void {
     const q = new URLSearchParams();
@@ -88,22 +99,30 @@ function Queue(): ReactNode {
         </p>
       ) : null}
       {failed ? (
-        <p role="alert" className="error-banner">
-          <code className="chip">{failed}</code> The console could not load the approval queue — this is
-          not a clear queue.
-        </p>
+        <>
+          <p role="alert" className="error-banner error-state">
+            <code className="chip">{failed}</code> The console could not load the approval queue — this is
+            not a clear queue. Check that the API is reachable, then retry.
+          </p>
+          <p className="row">
+            <button type="button" onClick={retry}>
+              Retry
+            </button>
+          </p>
+        </>
       ) : null}
       {!items ? (
         failed ? null : (
-          <p className="muted">Loading…</p>
+          <div className="skeleton" aria-busy="true" />
         )
       ) : items.length === 0 ? (
-        <p className="muted">
+        <p className="muted empty-state">
           {statusParam && (STATUSES as readonly string[]).includes(statusParam)
             ? `No approvals with status "${statusParam}".`
             : "No active or decided approvals."}
         </p>
       ) : (
+        <div className="table-scroll">
         <table className="grid">
           <thead>
             <tr>
@@ -132,6 +151,7 @@ function Queue(): ReactNode {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );
@@ -139,7 +159,7 @@ function Queue(): ReactNode {
 
 export default function ApprovalsPage(): ReactNode {
   return (
-    <Suspense fallback={<p className="muted">Loading…</p>}>
+    <Suspense fallback={<div className="skeleton" aria-busy="true" />}>
       <Queue />
     </Suspense>
   );
