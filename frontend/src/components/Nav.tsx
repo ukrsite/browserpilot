@@ -1,6 +1,8 @@
 "use client";
-// Console navigation. Rendered AFTER <main> in the DOM (flex `order` puts it visually on top) so
-// the tab sequence from the skip link reaches the table rows without passing nav first (TC-23.1).
+// Console navigation. Rendered AFTER <main> in the DOM and lifted visually on top by the shell's
+// flex `order` rule, so the tab sequence is skip link → content → nav last (FR-77 invariant:
+// TC-23.1 (mvp); characterized by ui-modernization TC-1.4). Never reorder these nodes here — the
+// DOM order is the contract, the visual lift lives in globals.css alone.
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { useSession } from "./SessionProvider";

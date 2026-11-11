@@ -45,8 +45,9 @@ input, textarea, select {
 label { color: var(--on-surface-muted); }
 
 /* ---- layout ---- */
-/* Nav follows main in the DOM (tab order: skip link → table first, TC-23.1) and is lifted
-   visually above the content with flex order. */
+/* Nav follows main in the DOM (tab order: skip link → content first, nav LAST — the FR-77
+   invariant, kept from TC-23.1 (mvp) and characterized by ui-modernization TC-1.4), and is
+   lifted visually above the content by flex `order` on this one nav rule. */
 .shell { max-width: 1200px; margin: 0 auto; padding: 0 16px 48px; display: flex; flex-direction: column; }
 .shell > .nav { order: -1; }
 .nav {
