@@ -1,0 +1,39 @@
+{
+  "slug": "mock_jobs",
+  "set": "before",
+  "width": 1280,
+  "url": "http://127.0.0.1:59727/app/jobs",
+  "title": "Jobs",
+  "from_base_code": true,
+  "styles": {
+    "body": {
+      "backgroundColor": "rgb(246, 247, 249)",
+      "color": "rgb(29, 35, 48)",
+      "fontFamily": "system-ui, sans-serif",
+      "fontSize": "16px",
+      "position": "static"
+    },
+    "th": {
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "color": "rgb(29, 35, 48)",
+      "fontFamily": "system-ui, sans-serif",
+      "fontSize": "16px",
+      "position": "static"
+    },
+    "h1": {
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "color": "rgb(29, 35, 48)",
+      "fontFamily": "system-ui, sans-serif",
+      "fontSize": "32px",
+      "position": "static"
+    },
+    "visibleTables": 1,
+    "documentScrollWidth": 1280,
+    "viewportWidth": 1280
+  },
+  "text": "Mock Business App\nDashboard\nCustomers\nJobs\nInvoices\nLog out\nJobs\n\nNew job\n\nJob\tCustomer\tDescription\nJob 1\tAcme Plumbing\tboiler repair\nJob 2\tDelta Electrical\tpanel upgrade",
+  "axe": {
+    "error": null,
+    "violations": []
+  }
+}

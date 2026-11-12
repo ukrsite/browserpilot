@@ -1,0 +1,73 @@
+{
+  "schema_version": "1",
+  "tc": "TC-12.1",
+  "sets": {
+    "before": [
+      "before/login-1280.png",
+      "before/login-375.png",
+      "before/tasks-1280.png",
+      "before/tasks-375.png",
+      "before/tasks_new-1280.png",
+      "before/tasks_new-375.png",
+      "before/task_detail-1280.png",
+      "before/task_detail-375.png",
+      "before/task_verification-1280.png",
+      "before/task_verification-375.png",
+      "before/approvals-1280.png",
+      "before/approvals-375.png",
+      "before/approval_detail-1280.png",
+      "before/approval_detail-375.png",
+      "before/audit-1280.png",
+      "before/audit-375.png",
+      "before/mock_dashboard-1280.png",
+      "before/mock_customers-1280.png",
+      "before/mock_customers_detail-1280.png",
+      "before/mock_jobs-1280.png",
+      "before/mock_jobs_detail-1280.png",
+      "before/mock_invoices-1280.png",
+      "before/mock_invoices_detail-1280.png"
+    ],
+    "after": [
+      "after/login-1280.png",
+      "after/login-375.png",
+      "after/tasks-1280.png",
+      "after/tasks-375.png",
+      "after/tasks_new-1280.png",
+      "after/tasks_new-375.png",
+      "after/task_detail-1280.png",
+      "after/task_detail-375.png",
+      "after/task_verification-1280.png",
+      "after/task_verification-375.png",
+      "after/approvals-1280.png",
+      "after/approvals-375.png",
+      "after/approval_detail-1280.png",
+      "after/approval_detail-375.png",
+      "after/audit-1280.png",
+      "after/audit-375.png",
+      "after/mock_dashboard-1280.png",
+      "after/mock_customers-1280.png",
+      "after/mock_customers_detail-1280.png",
+      "after/mock_jobs-1280.png",
+      "after/mock_jobs_detail-1280.png",
+      "after/mock_invoices-1280.png",
+      "after/mock_invoices_detail-1280.png"
+    ]
+  },
+  "meta": {
+    "before": {
+      "from_base_code": true
+    },
+    "after": {
+      "from_base_code": false
+    }
+  },
+  "matrix": {
+    "console_routes": 8,
+    "console_widths": [
+      1280,
+      375
+    ],
+    "mock_pages": 7,
+    "captures_per_set": 23
+  }
+}

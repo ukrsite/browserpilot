@@ -1,0 +1,33 @@
+{
+  "slug": "mock_jobs_detail",
+  "set": "before",
+  "width": 1280,
+  "url": "http://127.0.0.1:59727/app/jobs/1",
+  "title": "Job 1",
+  "from_base_code": true,
+  "styles": {
+    "body": {
+      "backgroundColor": "rgb(246, 247, 249)",
+      "color": "rgb(29, 35, 48)",
+      "fontFamily": "system-ui, sans-serif",
+      "fontSize": "16px",
+      "position": "static"
+    },
+    "th": null,
+    "h1": {
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "color": "rgb(29, 35, 48)",
+      "fontFamily": "system-ui, sans-serif",
+      "fontSize": "32px",
+      "position": "static"
+    },
+    "visibleTables": 0,
+    "documentScrollWidth": 1280,
+    "viewportWidth": 1280
+  },
+  "text": "Mock Business App\nDashboard\nCustomers\nJobs\nInvoices\nLog out\nJob 1\nJob ID\n1\nCustomer\nAcme Plumbing\nDescription\nboiler repair\nCreated\n2026-01-01T00:00:00+00:00\n\nBack to jobs",
+  "axe": {
+    "error": null,
+    "violations": []
+  }
+}
