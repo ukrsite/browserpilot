@@ -2,7 +2,7 @@
   "slug": "mock_jobs_detail",
   "set": "after",
   "width": 1280,
-  "url": "http://127.0.0.1:60944/app/jobs/1",
+  "url": "http://127.0.0.1:49215/app/jobs/1",
   "title": "Job 1",
   "from_base_code": false,
   "styles": {
