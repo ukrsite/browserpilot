@@ -74,12 +74,22 @@ def test_worker_dom_inventory_equals_base(stack, mock_api) -> None:
     exec_args = [
         "exec", "-T",
         "-e", "MOCK_URL=http://mock-app:8081",
-        "-e", "MOCK_USER=" + stack.env["MOCK_APP_WORKER_USERNAME"],
-        "-e", "MOCK_PW=" + stack.env["MOCK_APP_WORKER_PASSWORD"],
         "-e", "PAGES=" + json.dumps(MOCK_PAGES),
         "browser-worker", "python", "-",
     ]
-    proc = stack.run(*exec_args, input=_DOM_SCRIPT, timeout=180)
+    # Credentials ride stdin (project convention: --password-stdin, base.py _ensure_users), never
+    # argv: `-e VAR=value` is visible in host process listings while the exec runs.
+    cred = (
+        "import os; os.environ.update("
+        + json.dumps(
+            {
+                "MOCK_USER": stack.env["MOCK_APP_WORKER_USERNAME"],
+                "MOCK_PW": stack.env["MOCK_APP_WORKER_PASSWORD"],
+            }
+        )
+        + ")\n"
+    )
+    proc = stack.run(*exec_args, input=cred + _DOM_SCRIPT, timeout=180)
     line = [ln for ln in proc.stdout.splitlines() if ln.startswith(":::")]
     assert line, f"worker DOM walk produced no result line:\n{proc.stdout[-2000:]}{proc.stderr[-2000:]}"
     dom = json.loads(line[-1][3:])
