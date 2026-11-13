@@ -26,7 +26,9 @@ export function VerificationReportView({ report }: { report: VerificationReport 
         {fmtDateTime(report.completed_at)}
       </p>
       <ScopeLine scope={report.scope} />
-      <div className="table-scroll">
+      {/* tabIndex makes the capped-height wrapper a keyboard-reachable scroll region —
+          axe scrollable-region-focusable (same fix as the tasks/approvals/audit tables) */}
+      <div className="table-scroll" tabIndex={0}>
         <table className="grid">
           <thead>
             <tr>

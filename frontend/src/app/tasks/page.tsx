@@ -15,6 +15,8 @@ import { STATUS_TONE, TERMINAL, fmtDateTime } from "@/lib/format";
 export default function TasksPage(): ReactNode {
   const [tasks, setTasks] = useState<TaskView[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  // retry bump: changing nonce re-runs the load effect (same pattern as the approvals page)
+  const [nonce, setNonce] = useState(0);
 
   const load = async (): Promise<void> => {
     const list = await apiJson(TaskList, "/tasks");
@@ -24,9 +26,13 @@ export default function TasksPage(): ReactNode {
   useEffect(() => {
     // surface the real failure code — an unusable response (schema, 4xx) must not masquerade as a dead API
     void load().catch((e: unknown) => setFailed(e instanceof ApiFailure ? e.code : "RESPONSE_INVALID"));
-  }, []);
+  }, [nonce]); // nonce is the retry bump; load is stateless (same pattern as the approvals page)
   const anyActive = (tasks ?? []).some((t) => !TERMINAL.has(t.status));
   const polling = usePolling(load, { enabled: anyActive });
+
+  function retry(): void {
+    setNonce((n) => n + 1);
+  }
 
   if (failed) {
     return (
@@ -34,7 +40,12 @@ export default function TasksPage(): ReactNode {
         <h1>Tasks</h1>
         <p role="alert" className="error-banner error-state">
           <code className="chip">{failed}</code> The console could not load the task list — this is
-          not an empty queue.
+          not an empty queue. Check that the API is reachable, then retry.
+        </p>
+        <p className="row">
+          <button type="button" onClick={retry}>
+            Retry
+          </button>
         </p>
       </div>
     );
@@ -50,7 +61,7 @@ export default function TasksPage(): ReactNode {
       {!tasks ? (
         <div className="skeleton" aria-busy="true" />
       ) : (
-        <div className="table-scroll" tabIndex={0}>
+        <div className="table-scroll">
         <table className="grid" id="task-list">
           <caption className="muted label">Task list</caption>
           <thead>
