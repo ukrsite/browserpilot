@@ -119,19 +119,25 @@ function Trail(): ReactNode {
           TC-21.x/TC-S.28 evidence); content → the table inside the sticky-header scroll surface.
           Exactly one of the four branches renders — a failed load never masquerades as empty. */}
       {failed ? (
-        <p role="alert" className="error-banner error-state">
-          <code className="chip">{failed}</code> The console could not load the audit trail — this is
-          not an empty trail.{" "}
-          <button
-            type="button"
-            onClick={() => {
-              setFailed(null);
-              setAttempt((a) => a + 1);
-            }}
-          >
-            Retry
-          </button>
-        </p>
+        <>
+          <p role="alert" className="error-banner error-state">
+            <code className="chip">{failed}</code> The console could not load the audit trail — this is
+            not an empty trail. Check that the API is reachable, then retry.
+          </p>
+          {/* Retry as a sibling, not inside the live region — the announcement stays the message,
+              matching every other console error state (ui-modernization Gate 2 M2). */}
+          <p className="row">
+            <button
+              type="button"
+              onClick={() => {
+                setFailed(null);
+                setAttempt((a) => a + 1);
+              }}
+            >
+              Retry
+            </button>
+          </p>
+        </>
       ) : !events ? (
         <div className="skeleton" aria-busy="true" />
       ) : events.length === 0 ? (
