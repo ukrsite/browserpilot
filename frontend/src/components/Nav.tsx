@@ -12,10 +12,14 @@ export function Nav(): ReactNode {
   const { session } = useSession();
   const pathname = usePathname();
   const isOperator = session?.user.role === "operator" || session?.user.role === "admin";
+  // /tasks/<id> and its verification sub-route belong to the Tasks section (Gate 2 delta nit);
+  // /tasks/new is its own nav entry, so it must not also light up Tasks.
+  const isTasks =
+    pathname === "/tasks" || (pathname.startsWith("/tasks/") && !pathname.startsWith("/tasks/new"));
   return (
     <header className="nav">
       <nav aria-label="Console">
-        <Link href="/tasks" aria-current={pathname === "/tasks" ? "page" : undefined}>Tasks</Link>
+        <Link href="/tasks" aria-current={isTasks ? "page" : undefined}>Tasks</Link>
         {isOperator ? (
           <Link href="/tasks/new" aria-current={pathname === "/tasks/new" ? "page" : undefined}>
             New task
