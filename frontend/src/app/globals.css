@@ -43,6 +43,12 @@ input, textarea, select {
   max-width: 100%;
 }
 label { color: var(--on-surface-muted); }
+/* Textareas are field blocks, not baseline partners: an inline-block textarea sat on the label's
+   baseline and pushed its label to the box's bottom-left at wide viewports (Gate 8 finding 4). */
+textarea { display: block; margin-top: var(--space-1); }
+/* [hidden] must hide: .row (and other utilities) set display with author rules, which beat the
+   UA's [hidden] default — the ValueCell aria-name source was painting in the VALUE column. */
+[hidden] { display: none !important; }
 
 /* ---- layout ---- */
 /* Nav follows main in the DOM (tab order: skip link → content first, nav LAST — the FR-77
@@ -121,6 +127,10 @@ table.grid tbody tr.rail-neutral > td:first-child { border-left-color: var(--sta
    border-collapse a scrolled sticky th would lose its border, so the divider is repainted as an
    inset shadow on the th itself (same token, same line). */
 .table-scroll { overflow: auto; max-height: 70vh; }
+/* Below this width the pattern is declared to scroll, not squeeze: without a floor, narrow
+   viewports shrink every column below its words' min-content and overflow-wrap:anywhere shreds
+   them one syllable per line (Gate 8 MAJOR — approvals/audit/verification at 375). */
+.table-scroll table.grid { min-inline-size: 640px; }
 .table-scroll table.grid th {
   position: sticky; top: 0; z-index: 2;
   background: var(--surface-raised);
@@ -135,6 +145,12 @@ table.grid tbody tr.rail-neutral > td:first-child { border-left-color: var(--sta
 }
 @keyframes skeleton-pulse { from { opacity: 1; } to { opacity: 0.5; } }
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+/* Table-region skeleton: one element sized to the region the table occupies (row-separated bars,
+   token-only), so the swap-in does not shift everything below it (Gate 8 finding 6). */
+.skeleton-list {
+  min-height: calc(var(--space-8) * 5);
+  background-image: repeating-linear-gradient(to bottom, transparent 0 25px, var(--border) 25px 26px);
+}
 .empty-state { padding: 16px 8px; color: var(--on-surface-muted); text-align: center; }
 /* Error fingerprint: the status rail in the error state color, so a failed load reads as
    machine-state, never as an empty list. Composes with .error-banner. */
@@ -155,6 +171,10 @@ table.grid tbody tr.rail-neutral > td:first-child { border-left-color: var(--sta
   border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; font-size: 12px;
 }
 .chip.secret { border-style: dashed; color: var(--on-surface-muted); }
+/* Key/value chip separator (Gate 8 finding 2): the audit PayloadView pairs read as glued text
+   ("profileui_parked"). Pseudo-element colon — DOM text nodes stay separate for the TC-S.28
+   canary assertions. */
+.chip code + span::before { content: ": "; }
 .hash-strip {
   display: block; background: var(--surface-sunken); border: 1px solid var(--border);
   border-radius: 4px; padding: 4px 8px; font-size: 12px; overflow-wrap: anywhere;
@@ -194,6 +214,14 @@ ul.step-list > li p { margin: 2px 0; }
 /* ---- report checks ---- */
 tr.check-row td { font-family: var(--font-mono); font-size: 12px; }
 .attempt-list { margin: 4px 0 0; padding-left: 16px; }
+
+/* ---- touch targets (Gate 8 finding 5) ---- */
+/* 44px floor for coarse pointers only — fine-pointer captures and desktop layout are untouched. */
+@media (pointer: coarse) {
+  button { padding: var(--space-3) var(--space-4); min-height: 44px; }
+  input, select { min-height: 44px; }
+  .nav nav a { display: flex; align-items: center; min-height: 44px; }
+}
 
 /* ---- motion preference ---- */
 @media (prefers-reduced-motion: reduce) {

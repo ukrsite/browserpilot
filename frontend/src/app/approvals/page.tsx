@@ -113,7 +113,7 @@ function Queue(): ReactNode {
       ) : null}
       {!items ? (
         failed ? null : (
-          <div className="skeleton" aria-busy="true" />
+          <div className="skeleton skeleton-list" aria-busy="true" />
         )
       ) : items.length === 0 ? (
         <p className="muted empty-state">

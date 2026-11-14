@@ -59,7 +59,7 @@ export default function TasksPage(): ReactNode {
       <h1>Tasks</h1>
       <PollStatus state={polling} />
       {!tasks ? (
-        <div className="skeleton" aria-busy="true" />
+        <div className="skeleton skeleton-list" aria-busy="true" />
       ) : (
         <div className="table-scroll">
         <table className="grid" id="task-list">
