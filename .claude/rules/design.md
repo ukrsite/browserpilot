@@ -67,7 +67,9 @@ line heights `--lh-tight`, `--lh-snug`, `--lh-base`, `--lh-loose`; section rhyth
 
 - Shared utilities in `globals.css`: `.table-scroll` (sticky header row on `--surface-raised`;
   tables inside carry a 640px `min-inline-size` floor, so narrow viewports scroll the container —
-  never squeeze columns into shredded wraps), `.skeleton` (loading placeholder, `aria-busy`, pulse
+  never squeeze columns into shredded wraps; identifier cells — `td code.mono` and the
+  verification Record column — are `white-space: nowrap`, so their min-content pushes the table
+  past the floor instead of starving a short column mid-word), `.skeleton` (loading placeholder, `aria-busy`, pulse
   is a loading affordance — motion tokens only, off under `prefers-reduced-motion`; `.skeleton-list`
   sizes it to a table region so the swap-in shifts nothing), `.empty-state`, `.error-state` (the
   status rail in the error color, so a failed load never masquerades as empty).

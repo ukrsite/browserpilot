@@ -65,6 +65,10 @@ textarea { display: block; margin-top: var(--space-1); }
 /* The header's flex gap above reaches only its DIRECT children; the inner <nav> is a block, so its
    links rendered flush ("TasksNew taskApprovals…"). Lay them out with the same 14px rhythm (S8a, TC-1.12). */
 .nav nav { display: flex; align-items: center; gap: 14px; }
+/* Visual companion to aria-current (b0df372 gave assistive tech the current section; the eye had
+   nothing — Gate 8 round-2 finding 3). Monochrome ink decoration only: color stays reserved for
+   state (design.md). */
+.nav nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 3px; }
 .skip-link {
   position: absolute; left: -9999px; top: 0;
   background: var(--surface-raised); padding: 6px 10px; border-radius: 4px; z-index: 10;
@@ -131,6 +135,12 @@ table.grid tbody tr.rail-neutral > td:first-child { border-left-color: var(--sta
    viewports shrink every column below its words' min-content and overflow-wrap:anywhere shreds
    them one syllable per line (Gate 8 MAJOR — approvals/audit/verification at 375). */
 .table-scroll table.grid { min-inline-size: 640px; }
+/* The floor alone is not the full guarantee: dense auto-layout tables can still starve a
+   short-identifier column below its word width at 640px (mono event names, record ids — Gate 8
+   round-2 finding 2). Identifier cells never wrap; their min-content then pushes the table past
+   the floor and the region scrolls instead — the declared behavior for narrow viewports. */
+.table-scroll table.grid td code.mono { white-space: nowrap; }
+.table-scroll table.grid tr.check-row td:first-child { white-space: nowrap; }
 .table-scroll table.grid th {
   position: sticky; top: 0; z-index: 2;
   background: var(--surface-raised);

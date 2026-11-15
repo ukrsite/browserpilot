@@ -122,6 +122,8 @@ function Queue(): ReactNode {
             : "No active or decided approvals."}
         </p>
       ) : (
+        // Row links already satisfy axe's scroll-region rule here; the tabIndex stays as a direct
+        // keyboard hook for scrolling the region without entering a row (Gate 8 round-2 note).
         <div className="table-scroll" tabIndex={0}>
         <table className="grid">
           <thead>
@@ -159,7 +161,7 @@ function Queue(): ReactNode {
 
 export default function ApprovalsPage(): ReactNode {
   return (
-    <Suspense fallback={<div className="skeleton" aria-busy="true" />}>
+    <Suspense fallback={<div className="skeleton skeleton-list" aria-busy="true" />}>
       <Queue />
     </Suspense>
   );

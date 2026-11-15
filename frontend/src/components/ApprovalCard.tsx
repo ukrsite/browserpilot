@@ -155,6 +155,9 @@ export function ApprovalCard({
       </div>
 
       {approval.param_checks.length > 0 ? (
+        /* Same scroll-region treatment as the fields table above: at 375px a four-column diff
+           must scroll inside the region, not squeeze into shredded wraps (Gate 8 round-2 f1). */
+        <div className="table-scroll" tabIndex={0}>
         <table className="grid">
           <thead>
             <tr>
@@ -175,6 +178,7 @@ export function ApprovalCard({
             ))}
           </tbody>
         </table>
+        </div>
       ) : null}
 
       {approval.decided_by ? (

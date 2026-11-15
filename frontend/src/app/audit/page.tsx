@@ -201,7 +201,7 @@ function PayloadView({ payload }: { payload: Record<string, unknown> }): ReactNo
 
 export default function AuditPage(): ReactNode {
   return (
-    <Suspense fallback={<div className="skeleton" aria-busy="true" />}>
+    <Suspense fallback={<div className="skeleton skeleton-list" aria-busy="true" />}>
       <Trail />
     </Suspense>
   );
