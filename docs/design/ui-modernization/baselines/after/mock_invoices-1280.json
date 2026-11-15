@@ -2,7 +2,7 @@
   "slug": "mock_invoices",
   "set": "after",
   "width": 1280,
-  "url": "http://127.0.0.1:62281/app/invoices",
+  "url": "http://127.0.0.1:49741/app/invoices",
   "title": "Invoices",
   "from_base_code": false,
   "styles": {
