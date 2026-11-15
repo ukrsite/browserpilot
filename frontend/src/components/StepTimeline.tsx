@@ -11,7 +11,8 @@ export function StepTimeline({ steps }: { steps: StepView[] }): ReactNode {
   return (
     <div className="table-scroll" tabIndex={0}>
       {/* tabIndex above makes this capped-height wrapper a keyboard-reachable scroll region —
-          axe scrollable-region-focusable (same fix as the tasks/approvals/audit/verification tables) */}
+          axe scrollable-region-focusable (same fix as the approvals/audit/verification tables;
+          the task list needs none — its row links already make the region reachable) */}
       <ul className="step-list" data-testid="step-list">
         {steps.map((s) => {
           const invalid = s.validation.result === "invalid";
