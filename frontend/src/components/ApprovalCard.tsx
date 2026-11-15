@@ -132,7 +132,9 @@ export function ApprovalCard({
         </p>
       ) : null}
 
-      <div className="table-scroll">
+      {/* tabIndex makes the capped-height wrapper a keyboard-reachable scroll region —
+          axe scrollable-region-focusable (same fix as the tasks/approvals/audit/verification tables) */}
+      <div className="table-scroll" tabIndex={0}>
       <table className="grid fields-table">
         <thead>
           <tr>

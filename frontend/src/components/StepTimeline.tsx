@@ -9,7 +9,9 @@ import type { StepView } from "@/lib/schemas";
 // sticky-header rule in globals.css is scoped to descendant tables, so it never touches this ul.
 export function StepTimeline({ steps }: { steps: StepView[] }): ReactNode {
   return (
-    <div className="table-scroll">
+    <div className="table-scroll" tabIndex={0}>
+      {/* tabIndex above makes this capped-height wrapper a keyboard-reachable scroll region —
+          axe scrollable-region-focusable (same fix as the tasks/approvals/audit/verification tables) */}
       <ul className="step-list" data-testid="step-list">
         {steps.map((s) => {
           const invalid = s.validation.result === "invalid";
