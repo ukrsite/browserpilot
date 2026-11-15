@@ -134,6 +134,17 @@ function seedIds(args) {
   if (!ids.SUCCEEDED || !ids.approval) {
     throw new Error(`seed state ${args.seed} lacks the ids the capture matrix addresses (${Object.keys(ids)})`);
   }
+  // Determinism guard (ui-modernization Gate 8 round 3): the seed's finally-block RESUMES the
+  // orchestrator/verifier loops, and the recovery janitor can then cancel a seeded RUNNING task
+  // mid-walk — cascading to its approval — so a later cell captures "Approval not found" instead
+  // of the card (observed at 3747a42 on approval_detail-375; earlier runs only won the timing
+  // window). Re-kill the two loops with ui_seed's own _pause_loops mechanism (docker compose kill
+  // preserves port mappings); the capture is read-only against the stack and needs no loop running.
+  execFileSync("docker", ["compose", "-p", project, "kill", "orchestrator", "verifier"], {
+    cwd: REPO,
+    encoding: "utf8",
+    stdio: "pipe",
+  });
   return ids;
 }
 
