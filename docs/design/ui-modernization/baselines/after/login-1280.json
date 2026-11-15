@@ -2,7 +2,7 @@
   "slug": "login",
   "set": "after",
   "width": 1280,
-  "url": "http://127.0.0.1:51565/login",
+  "url": "http://127.0.0.1:60810/login",
   "title": "BrowserPilot console",
   "from_base_code": false,
   "styles": {
@@ -25,7 +25,7 @@
     "documentScrollWidth": 1280,
     "viewportWidth": 1280
   },
-  "text": "BrowserPilot console\n\nUsername\n\nPassword\n\nLog in\n\nTasks\nApprovals\nAudit\nLog out",
+  "text": "BrowserPilot console\n\nUsername\n\nPassword\n\nLog in\n\nTasks\nApprovals\nAudit",
   "axe": {
     "error": null,
     "violations": []

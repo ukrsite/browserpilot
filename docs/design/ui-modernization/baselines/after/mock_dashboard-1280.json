@@ -2,7 +2,7 @@
   "slug": "mock_dashboard",
   "set": "after",
   "width": 1280,
-  "url": "http://127.0.0.1:49215/app/",
+  "url": "http://127.0.0.1:60809/app/",
   "title": "Dashboard",
   "from_base_code": false,
   "styles": {
