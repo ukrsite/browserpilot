@@ -14,7 +14,9 @@ require-project:
 	@if [ -z "$(COMPOSE_PROJECT_NAME)" ]; then \
 		echo "COMPOSE_PROJECT_NAME is not set; refusing to touch any compose project" >&2; exit 1; fi
 
+# Linux CI runners auto-create a missing bind-mount's host parent as root (EACCES for later host-side report writers); pre-create it host-owned.
 up-test: require-project
+	@mkdir -p reports/barriers
 	$(COMPOSE_TEST) up -d --build --wait
 
 down: require-project
