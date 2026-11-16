@@ -2,6 +2,12 @@
 
 All notable changes to this project, newest first. Entries are grouped by UTC date.
 
+## 2026-11-16
+
+### Fix CI report-saving failures on Linux runners — 12:50 UTC
+**Summary:** Late-night automated test runs no longer fail while saving their reports on the Linux test computers.
+**Details:** The test setup now creates a shared coordination folder itself before starting the test environment. Previously the Linux runners created that folder under the system administrator account, which locked the test run out of writing its report files — even though every test had actually passed. The problem only occurred on the CI computers, never on developers' machines. A small guard test was added so the ordering cannot silently break again. Technical details: one-line change to the developer/test stack command — display-only tooling, no product, endpoint, database or deployment changes.
+
 ## 2026-11-10
 
 ### Complete BrowserPilot MVP — 21:30 UTC

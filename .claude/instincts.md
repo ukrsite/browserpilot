@@ -2,7 +2,7 @@
 
 ## Meta
 
-Feature counter: 1
+Feature counter: 2
 
 ## Prevention Rules
 
@@ -68,3 +68,13 @@ Feature counter: 1
 - Occurrences: 1 (features: browserpilot-mvp)
 - Last confirmed at: 0
 - Retires at: 10
+
+### ruff-e741-ambiguous-loop-variable-names
+- Confidence: 0.3
+- Category: general
+- Pattern: **/*.py
+- Rule: WHEN writing Python loops or comprehensions THEN never use the ambiguous single-letter names l, O or I — ruff E741 flags them and make lint (the T0 gate) fails on the first commit that carries one
+- Trigger: Gate Auto-Fix (ci-reports-barriers Gate 2: 4× E741 in a new tooling test, fixed 83fc3b2)
+- Occurrences: 1 (features: ci-reports-barriers-fix)
+- Last confirmed at: 1
+- Retires at: 11
