@@ -52,7 +52,7 @@ def up_test_recipe() -> list[str]:
 
 
 def test_up_test_recipe_has_mkdir_barriers() -> None:
-    assert any(MKDIR_RE.match(l) for l in up_test_recipe()), (
+    assert any(MKDIR_RE.match(ln) for ln in up_test_recipe()), (
         "up-test: recipe must contain a `mkdir -p reports/barriers` line "
         f"(found: {up_test_recipe()!r})"
     )
@@ -60,9 +60,9 @@ def test_up_test_recipe_has_mkdir_barriers() -> None:
 
 def test_mkdir_barriers_precedes_compose_up() -> None:
     recipe = up_test_recipe()
-    up_indexes = [i for i, l in enumerate(recipe) if COMPOSE_UP_RE.search(l)]
+    up_indexes = [i for i, ln in enumerate(recipe) if COMPOSE_UP_RE.search(ln)]
     assert up_indexes, f"up-test: recipe must still contain the compose bring-up line {recipe!r}"
-    mkdir_indexes = [i for i, l in enumerate(recipe) if MKDIR_RE.match(l)]
+    mkdir_indexes = [i for i, ln in enumerate(recipe) if MKDIR_RE.match(ln)]
     assert mkdir_indexes, "no `mkdir -p reports/barriers` line to order (see companion test)"
     assert mkdir_indexes[0] < up_indexes[0], (
         "the mkdir line must appear BEFORE the compose bring-up line "
@@ -74,6 +74,6 @@ def test_recipe_block_is_scoped_to_up_test() -> None:
     # Parser guard: the extracted block is up-test's alone — if this ever picks up the
     # neighboring `down:` recipe, the ordering assertions above would be meaningless.
     recipe = up_test_recipe()
-    assert not any("down" in l and "-v" in l for l in recipe), (
+    assert not any("down" in ln and "-v" in ln for ln in recipe), (
         f"parser leaked beyond up-test's recipe: {recipe!r}"
     )
