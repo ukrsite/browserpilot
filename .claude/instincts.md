@@ -2,9 +2,20 @@
 
 ## Meta
 
-Feature counter: 1
+Feature counter: 2
 
 ## Prevention Rules
+
+### worktree-guard-rejects-chained-shell
+- Confidence: 0.7
+- Category: general
+- Pattern: *
+- Rule: WHEN a slice verification chain runs in a worktree THEN invoke each step as a separate command prefixed with COMPOSE_PROJECT_NAME (the isolation guard refuses trap-form/complex constructs) and `make down` explicitly last
+- Trigger: Repeated Deviation Rule
+- Occurrences: 3 (features: browserpilot-mvp, ui-modernization)
+- Last confirmed at: 1
+- Retires at: 11
+- Note: same rule was also applied by the orchestrator post-Wave-2 (combined verify used per-step env-prefixed commands); elevated at ui-modernization Finalization (counter 1→2)
 
 ## Instincts Log
 
@@ -48,16 +59,36 @@ Feature counter: 1
 - Last confirmed at: 1
 - Retires at: 11
 
-### worktree-guard-rejects-chained-shell
-- Confidence: 0.6
+### product-edits-in-test-slices-recheck-interaction-specs
+- Confidence: 0.3
 - Category: general
-- Pattern: *
-- Rule: WHEN a slice verification chain runs in a worktree THEN invoke each step as a separate command prefixed with COMPOSE_PROJECT_NAME (the isolation guard refuses trap-form/complex constructs) and `make down` explicitly last
-- Trigger: Repeated Deviation Rule
-- Occurrences: 2 (features: browserpilot-mvp)
-- Last confirmed at: 0
-- Retires at: 10
-- Note: same rule was also applied by the orchestrator post-Wave-2 (combined verify used per-step env-prefixed commands)
+- Pattern: frontend/src/**/*.tsx
+- Rule: WHEN a test-only slice surfaces a product gap and the fix adds or moves a focusable element THEN re-grep every committed spec that counts Tab/Shift-Tab steps or asserts DOM order before accepting the edit, and never accept a latent product tweak on the premise "no test asserts it" — S9 proved two interaction-counting specs assert exactly that (the wave-3 tabIndex sweep slept on that false premise for two waves)
+- Trigger: Repeated Deviation Rule (ui-modernization rule2 reached 3: S2-era config add + S9 tasks retry + S9 VerificationReportView tabIndex)
+- Occurrences: 1 (features: ui-modernization)
+- Last confirmed at: 1
+- Retires at: 11
+
+### docker-concurrent-stacks-exhaust-address-pools
+- Confidence: 0.3
+- Category: general
+- Pattern: docker-compose*.yml
+- Rule: WHEN a slice verification needs a base-code stack alongside the branch stack THEN bring them up strictly one at a time — two full compose projects concurrently exhaust the Docker Desktop address pool and the second project's later networks fail to create ("all predefined address pools fully subnetted"); remove orphan networks from failed attempts before retrying
+- Trigger: Repeated Deviation Rule (ui-modernization rule3 reached 2: S5-era config resolution fix + S8 parallel base+branch bring-up failure)
+- Occurrences: 1 (features: ui-modernization)
+- Last confirmed at: 1
+- Retires at: 11
+- Note: recaptured again in this run's Gate 5 — force-recreated containers shift published host ports (mock-app moved and capture died with ERR_CONNECTION_REFUSED); always re-resolve with docker compose port after any build or recreate, and verify a recreate actually swapped the image id before trusting a rebuild
+
+### frontend-tests-compile-slips-before-stack
+- Confidence: 0.3
+- Category: general
+- Pattern: frontend/tests/**/*.{ts,tsx}
+- Rule: WHEN authoring frontend TS or JSX tests THEN typecheck and lint before the first stack launch, and in e2e wait on async-mounted DOM nodes before reading them. Compile-green does not mean the node exists (8a red: caption evaluated before the table mounted past the skeleton)
+- Trigger: Repeated Deviation Rule (ui-modernization rule1 reached 5: S2 filePath typing, S6 spec syntax/narrowing/JSX-comment, S8a missing-mount-wait. Recaptured same feature, no increment)
+- Occurrences: 1 (features: ui-modernization)
+- Last confirmed at: 1
+- Retires at: 11
 
 ### parallel-layer-label-drift
 - Confidence: 0.3
@@ -68,3 +99,53 @@ Feature counter: 1
 - Occurrences: 1 (features: browserpilot-mvp)
 - Last confirmed at: 0
 - Retires at: 10
+
+### compose-exec-argv-credential-exposure
+- Confidence: 0.3
+- Category: security
+- Pattern: tests/tooling/**
+- Rule: WHEN a test helper passes a secret into a containerized process THEN pipe it via stdin with the --password-stdin convention, never compose-exec argv — exec argv is readable host-side via docker inspect and ps (Gate 3 LOW, fixed 302cbc9)
+- Trigger: Gate Auto-Fix
+- Occurrences: 1 (features: ui-modernization)
+- Last confirmed at: 1
+- Retires at: 11
+
+### bare-commit-folds-user-staged-entries
+- Confidence: 0.3
+- Category: general
+- Pattern: *
+- Rule: WHEN committing pipeline changes in a worktree whose index carries the user's pre-staged entries THEN always commit with an explicit pathspec (git commit -- PATHS), never a bare commit — a bare commit silently folds those entries into the pipeline history (observed 2026-11-13, reverted via reset --soft)
+- Trigger: Gate Auto-Fix
+- Occurrences: 1 (features: ui-modernization)
+- Last confirmed at: 1
+- Retires at: 11
+
+### release-report-needs-explicit-input-flags
+- Confidence: 0.3
+- Category: general
+- Pattern: scripts/release_gate_report.py
+- Rule: WHEN running the T3 release report in a fresh worktree THEN pass every junit and playwright input explicitly via --junit and --playwright-json flags — default globs point at report files a branch checkout does not carry, and gates then read as no-result FAILs that look like regressions
+- Trigger: Gate Auto-Fix
+- Occurrences: 1 (features: ui-modernization)
+- Last confirmed at: 1
+- Retires at: 11
+
+### same-class-fixes-apply-repo-wide
+- Confidence: 0.3
+- Category: general
+- Pattern: frontend/src/**
+- Rule: WHEN a fix addresses a structural class of defect THEN sweep every instance of that class in the repo in the same change — a half-applied pattern fix reappeared as the next gate round's finding
+- Trigger: Gate Auto-Fix (ui-modernization Gate 8 r1 MAJOR + r2 f1, same class)
+- Occurrences: 1 (features: ui-modernization)
+- Last confirmed at: 1
+- Retires at: 11
+
+### seeded-capture-keeps-loops-paused
+- Confidence: 0.3
+- Category: general
+- Pattern: frontend/tests/tools/capture_evidence.mjs
+- Rule: WHEN scripted evidence capture relies on seeded state THEN keep background automation loops paused for the whole walk — a seed helper that resumes loops in its finally-block reopens a cancel race that only looks deterministic
+- Trigger: Gate Auto-Fix (ui-modernization Gate 8 r3 WARNING, fixed 51bf281)
+- Occurrences: 1 (features: ui-modernization)
+- Last confirmed at: 1
+- Retires at: 11

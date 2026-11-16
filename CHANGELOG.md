@@ -2,6 +2,12 @@
 
 All notable changes to this project, newest first. Entries are grouped by UTC date.
 
+## 2026-11-16
+
+### Modernize the operator console and practice app — 09:23 UTC
+**Summary:** The screens people use every day — the task console and the practice business app — look clearer and work better on small screens, without changing anything they can do.
+**Details:** Console pages now handle slow or failed loads honestly: a loading placeholder, an empty list, and an error you can retry are three different looks. On phones the data tables scroll sideways instead of breaking every word in half. The approval queue, task trail, verification report, audit log, login and forms were refreshed to one design. The practice app got a visual restyle only — every button and field stays exactly where automation expects it. Display-only: no new endpoints, database, or deployment changes.
+
 ## 2026-11-10
 
 ### Complete BrowserPilot MVP — 21:30 UTC
