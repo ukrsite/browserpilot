@@ -210,10 +210,10 @@ export function ApprovalCard({
 
       {controls ? (
         <p className="row">
-          <button type="button" disabled={pending || !isPending} onClick={() => void decide("approve")}>
+          <button type="button" className="decision-approve" disabled={pending || !isPending} onClick={() => void decide("approve")}>
             Approve&nbsp;{shortHash(hash)}
           </button>
-          <button type="button" disabled={pending || !isPending} onClick={() => void decide("reject")}>
+          <button type="button" className="decision-reject" disabled={pending || !isPending} onClick={() => void decide("reject")}>
             Reject&nbsp;{shortHash(hash)}
           </button>
         </p>

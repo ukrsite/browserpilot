@@ -84,7 +84,7 @@ function Queue(): ReactNode {
       <h1>Approvals</h1>
       <p className="row">
         <label htmlFor="status-filter">Status</label>{" "}
-        <select id="status-filter" defaultValue={statusParam ?? ""} onChange={(e) => onSelect(e.target.value)}>
+        <select id="status-filter" className="filter-pill" defaultValue={statusParam ?? ""} onChange={(e) => onSelect(e.target.value)}>
           <option value="">All active and decided</option>
           {options.split(", ").map((s) => (
             <option key={s} value={s}>

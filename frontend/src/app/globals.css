@@ -38,6 +38,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   outline-offset: 1px;
 }
 button:disabled { color: var(--on-surface-muted); border-color: var(--on-surface-muted); cursor: default; }
+/* Approval decision pair (mistral S3): Approve = ink-filled primary pill, Reject = outlined pill;
+   both are >= 40px touch targets and their focus ring is tinted by the card's state family (pending = amber). */
+.decision-approve { background: var(--on-surface); color: var(--on-accent); border-color: transparent; }
+.decision-approve, .decision-reject { min-height: 40px; }
+.decision-approve:focus-visible, .decision-reject:focus-visible { outline-color: var(--state-warn); }
+/* status filter: a pill control, not an 8px field */
+select.filter-pill { border-radius: 999px; }
+/* expander toggles (ValueCell aria-expanded buttons): reveal transitions at --duration-base only */
+button[aria-expanded] { transition-duration: var(--duration-base); }
 input, textarea, select {
   font: inherit;
   color: var(--on-surface);
