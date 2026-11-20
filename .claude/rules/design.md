@@ -1,5 +1,33 @@
 # Design Rules
 
+## Identity Supersession (mistral-redesign, 2026-11-20)
+
+The feature `mistral-redesign` re-grounds the product identity in the Mistral editorial pattern and
+**supersedes** the following earlier clauses of this file (the user decisions of 2026-11-19 are
+authoritative; this record exists so Gate 7 parity checks read the amendment as the declaration,
+not as drift):
+
+- **Ground:** the graphite "strict functional monochrome / dark-neutral console plane" is superseded
+  by the MISTRAL PAPER GROUND — warm off-white `--bg` oklch(0.982 0.005 85) with white raised
+  surfaces, near-black ink `--on-surface` with opacity-muted steps, 1px hairline borders `--border`,
+  flat surfaces; elevation tokens are retained but reserved for overlays only.
+- **Typography:** the "12–18px dense console / 13px body / 16px page titles / 13px uppercase
+  letter-spaced section labels" scale is superseded by full editorial density — page titles 32px
+  (`--text-title`, tracking `--tracking-title`), section headings 24px (`--text-heading`), body
+  16px (`--text-body`), mono data 12px; sentence case everywhere, uppercase letter-spaced labels
+  retired.
+- **State-color law: SURVIVES (the one principle).** The six hues are the only chromatic color:
+  proposed=violet, waiting=amber, approved=azure (info), verified=teal (ok), failed=coral (err),
+  neutral=slate; each family has an `-on` ink and a `-tint` wash, re-tuned for contrast AA on paper
+  (frozen evidence: `docs/design/mistral-redesign/contrast.json`, 61/61 pairs, tool-arbitrated).
+  Mistral's brand vermilion is NOT imported — the hot hue belongs to failed/coral. The 3px status
+  rail stays the signature element.
+- **Component vocabulary:** pill buttons (999px radius, 1px ink border, invert on hover; primary =
+  ink-filled pill), hairline bento panels instead of soft-shadow cards, login gets an editorial
+  hero moment. System sans/mono stacks are unchanged (Söhne unlicensed).
+- **Motion:** one view-transition route fade (respects `prefers-reduced-motion`), hover-only
+  transitions; the "nothing animates data arrival" law is unchanged.
+
 ## Design System Source of Truth
 
 - Token file: `frontend/src/styles/tokens.css` (imported first by `frontend/src/app/globals.css`).
@@ -27,8 +55,10 @@
 - Data/code: system mono stack (`ui-monospace, "SF Mono", Menlo, Consolas, monospace`) — all
   hashes, ids, timestamps, record values and `<pre>` snapshots use it with `font-variant-numeric: tabular-nums`.
 - Declared once in `tokens.css` as `--font-sans` / `--font-mono`.
-- Scale (dense console): 12px mono data, 13px body, 14px emphasis, 16px page titles, 13px uppercase
-  letter-spaced section labels.
+- Scale (editorial, mistral-redesign): 12px mono data, 16px body (`--text-body`), 24px section
+  headings (`--text-heading`), 32px page titles (`--text-title`) with `--tracking-title` negative
+  tracking. Sentence case everywhere — uppercase letter-spaced section labels are retired
+  (see Identity Supersession; this clause supersedes the dense-console scale above it in history).
 
 ## Motion Tokens
 
@@ -38,36 +68,43 @@
 - Rule: all animation uses these tokens; nothing animates data arrival (polling updates apply
   instantly — the operator reads facts, not theater). `prefers-reduced-motion` disables transitions.
 
-## Token Registry (complete — extended in ui-modernization S2)
+## Token Registry (complete — extended in ui-modernization S2, again in mistral-redesign S1)
 
 Every token defined in `frontend/src/styles/tokens.css`, named here for mechanical parity
 (`frontend/tests/unit/token_parity.test.ts`): surfaces and text `--bg`, `--surface`,
-`--surface-raised`, `--surface-sunken`, `--on-surface`, `--on-surface-muted`, `--border`,
-`--accent`, `--on-accent`; state families (color, `-on` partner, `-tint` wash) `--state-ok`,
-`--state-ok-on`, `--state-ok-tint`, `--state-warn`, `--state-warn-on`, `--state-warn-tint`,
-`--state-err`, `--state-err-on`, `--state-err-tint`, `--state-info`, `--state-info-on`,
-`--state-info-tint`, `--state-neutral`, `--state-neutral-on`, `--state-neutral-tint`; fonts
-`--font-sans`, `--font-mono`; motion `--duration-fast`, `--duration-base`, `--duration-slow`,
-`--ease-out`, `--ease-in-out`; status rail (signature) `--rail`; spacing scale `--space-1`,
-`--space-2`, `--space-3`, `--space-4`, `--space-5`, `--space-6`, `--space-7`, `--space-8`;
-line heights `--lh-tight`, `--lh-snug`, `--lh-base`, `--lh-loose`; section rhythm
-`--section-gap-sm`, `--section-gap-md`, `--section-gap-lg`; elevation `--elev-1`, `--elev-2`.
+`--surface-raised`, `--surface-sunken`, `--on-surface`, `--on-surface-muted`, `--on-surface-faint`,
+`--border`, `--accent`, `--on-accent`; state families (color, `-on` partner, `-tint` wash)
+`--state-ok`, `--state-ok-on`, `--state-ok-tint`, `--state-warn`, `--state-warn-on`,
+`--state-warn-tint`, `--state-err`, `--state-err-on`, `--state-err-tint`, `--state-info`,
+`--state-info-on`, `--state-info-tint`, `--state-neutral`, `--state-neutral-on`,
+`--state-neutral-tint`; the sixth family `--state-violet`, `--state-violet-on`,
+`--state-violet-tint` with its role aliases `--state-proposed`, `--state-proposed-on`,
+`--state-proposed-tint` (declared as `var()` references to the violet values, never parallel
+literals); editorial type scale `--text-title`, `--text-heading`, `--text-body`,
+`--tracking-title`; fonts `--font-sans`, `--font-mono`; motion `--duration-fast`,
+`--duration-base`, `--duration-slow`, `--ease-out`, `--ease-in-out`; status rail (signature)
+`--rail`; spacing scale `--space-1`, `--space-2`, `--space-3`, `--space-4`, `--space-5`,
+`--space-6`, `--space-7`, `--space-8`; line heights `--lh-tight`, `--lh-snug`, `--lh-base`,
+`--lh-loose`; section rhythm `--section-gap-sm`, `--section-gap-md`, `--section-gap-lg`;
+elevation (overlay-only under the paper identity) `--elev-1`, `--elev-2`.
 
 ## Spacing, Type Rhythm and Elevation (ui-modernization S2)
 
 - Spacing follows the 4px rhythm scale `--space-1` (4px) through `--space-8` (48px); new UI uses
   scale steps rather than ad-hoc pixel literals.
-- Type sizes stay in the declared dense-console band (12–18px); line heights come from
-  `--lh-tight`, `--lh-snug`, `--lh-base`, `--lh-loose`.
-- Section-to-section gaps use `--section-gap-sm`, `--section-gap-md`, `--section-gap-lg`.
-- Elevation is two-step (`--elev-1`, `--elev-2`) and monochrome-safe: neutral shadows only, no new
-  colors. Cards that must read above the console plane take `--elev-1`; overlays take `--elev-2`.
+- Type sizes follow the declared editorial scale (12–32px, mistral-redesign); line heights come
+  from `--lh-tight`, `--lh-snug`, `--lh-base`, `--lh-loose`.
+- Section-to-section gaps use `--section-gap-sm`, `--section-gap-md`, `--section-gap-lg`; the
+  editorial ground reads generous — page chrome prefers larger scale steps.
+- Elevation is two-step (`--elev-1`, `--elev-2`) and ink-neutral: neutral shadows only, no new
+  colors. Under the paper identity surfaces are FLAT — cards take a hairline border, not a shadow;
+  only overlays (menus, dialogs, popovers) may use elevation tokens.
 
 ## List Surfaces (ui-modernization S1, extended by later slices)
 
-- Shared utilities in `globals.css`: `.table-scroll` (sticky header row on `--surface-raised`;
-  tables inside carry a 640px `min-inline-size` floor, so narrow viewports scroll the container —
-  never squeeze columns into shredded wraps; identifier cells — `td code.mono` and the
+- Shared utilities in `globals.css`: `.table-scroll` (sticky header row on `--surface-raised`; the
+  container itself carries the 640px `min-inline-size` floor and scrolls horizontally, so narrow
+  viewports scroll the region — never squeeze columns into shredded wraps; identifier cells — `td code.mono` and the
   verification Record column — are `white-space: nowrap`, so their min-content pushes the table
   past the floor instead of starving a short column mid-word), `.skeleton` (loading placeholder, `aria-busy`, pulse
   is a loading affordance — motion tokens only, off under `prefers-reduced-motion`; `.skeleton-list`
@@ -85,9 +122,11 @@ line heights `--lh-tight`, `--lh-snug`, `--lh-base`, `--lh-loose`; section rhyth
   left rail in its state color, so the whole console reads as one machine-status panel; the approval
   card renders its `payload_hash` as a mono fingerprint strip that ties the displayed fields to
   the database decision.
-- Deliberate aesthetic risk: a strict functional monochrome — near-colorless surfaces and text,
-  with color reserved exclusively for state and diff highlights. No decorative color anywhere;
-  a highlighted mismatch is instantly loud precisely because nothing else is.
+- Deliberate aesthetic risk (as amended by mistral-redesign, superseding the earlier graphite
+  monochrome): a warm PAPER ground with near-colorless ink — the console is black-on-cream editorial
+  typography, with color reserved exclusively for the six state hues and diff highlights. No
+  decorative color anywhere, and the hot hue belongs to failure alone; a mismatch or failure is
+  instantly loud precisely because nothing else is colored.
 
 ## Ban-List (optional, project-authored)
 

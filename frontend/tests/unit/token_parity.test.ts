@@ -136,3 +136,65 @@ describe("[TC-12.7] single token source", () => {
     expect(badImports, `non-relative @imports: [${badImports.join(", ")}]`).toEqual([]);
   });
 });
+
+// [TC-10.3] — mistral-redesign S1: the token registry grows to the new identity set. QA row TC-10.3
+// names the additions; the [TC-12.5]/[TC-12.7] governance above is kept UNMODIFIED (titles and
+// bodies) — this slice only extends the registry the parity gate governs.
+describe("[TC-10.3] mistral token registry: new names defined, old names kept", () => {
+  // New mistral-era tokens (design Decisions 1-3): violet family, proposed aliases, faint ink,
+  // and the type-scale tokens the redesign declares. Every one MUST be defined in tokens.css.
+  const MISTRAL_ADDITIONS = [
+    "--state-violet",
+    "--state-violet-on",
+    "--state-violet-tint",
+    "--state-proposed",
+    "--state-proposed-on",
+    "--state-proposed-tint",
+    "--on-surface-faint",
+    "--text-title",
+    "--text-heading",
+    "--text-body",
+    "--tracking-title",
+  ] as const;
+
+  test("every mistral-era token name is defined in tokens.css", () => {
+    // RED at base: none of these exist in the graphite registry.
+    const defined = definedTokens();
+    const missing = MISTRAL_ADDITIONS.filter((t) => !defined.has(t));
+    expect(missing, `mistral tokens missing from tokens.css: [${missing.join(", ")}]`).toEqual([]);
+  });
+
+  test("--state-proposed aliases --state-violet by var reference, not a parallel value", () => {
+    // RED at base: --state-proposed is not declared at all.
+    const text = fs.readFileSync(TOKENS_CSS, "utf8");
+    for (const suffix of ["", "-on", "-tint"] as const) {
+      const name = `--state-proposed${suffix}`;
+      const source = new RegExp(`--state-proposed${suffix}\\s*:\\s*var\\(\\s*--state-violet${suffix}\\s*\\)`);
+      expect(text, `${name} must be declared as var(--state-violet${suffix})`).toMatch(source);
+    }
+  });
+
+  test("the graphite-era names stay defined (additive-only registry growth)", () => {
+    // characterization: the redesign replaces VALUES but must not orphan existing consumers —
+    // every pre-redesign token stays declared (green at base, must stay green).
+    const defined = definedTokens();
+    const legacy = [
+      "--bg", "--surface", "--surface-raised", "--surface-sunken",
+      "--on-surface", "--on-surface-muted", "--border", "--accent", "--on-accent",
+      "--state-ok", "--state-ok-on", "--state-ok-tint",
+      "--state-warn", "--state-warn-on", "--state-warn-tint",
+      "--state-err", "--state-err-on", "--state-err-tint",
+      "--state-info", "--state-info-on", "--state-info-tint",
+      "--state-neutral", "--state-neutral-on", "--state-neutral-tint",
+      "--font-sans", "--font-mono",
+      "--duration-fast", "--duration-base", "--duration-slow", "--ease-out", "--ease-in-out",
+      "--rail",
+      "--space-1", "--space-2", "--space-3", "--space-4", "--space-5", "--space-6", "--space-7", "--space-8",
+      "--lh-tight", "--lh-snug", "--lh-base", "--lh-loose",
+      "--section-gap-sm", "--section-gap-md", "--section-gap-lg",
+      "--elev-1", "--elev-2",
+    ];
+    const dropped = legacy.filter((t) => !defined.has(t));
+    expect(dropped, `tokens.css dropped pre-redesign names (breaks consumers): [${dropped.join(", ")}]`).toEqual([]);
+  });
+});

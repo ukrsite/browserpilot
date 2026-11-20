@@ -1,0 +1,1038 @@
+{
+  "tool": "frontend/tests/tools/contrast_matrix.mjs",
+  "method": "oklab -> linear sRGB -> WCAG relative luminance; translucent values composited in gamma sRGB; Condition-8 fallback rule encoded in buildMatrix",
+  "surfaces": {
+    "bg": {
+      "declared": "oklch(0.982 0.005 85)",
+      "rgb": [
+        251,
+        249,
+        245
+      ],
+      "luminance": 0.95
+    },
+    "surface": {
+      "declared": "oklch(1 0 0)",
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "luminance": 1
+    }
+  },
+  "inkThresholdChoice": "muted 4.5 (text tier), faint 3.0 (decorative/meta tier): QA names the pairs, not per-ink thresholds; 40% ink cannot reach 4.5 on paper",
+  "pairs": [
+    {
+      "id": "state.ok.text-on-bg",
+      "kind": "text",
+      "fgToken": "--state-ok",
+      "fgOnToken": "--state-ok-on",
+      "threshold": 4.5,
+      "hueRatio": 6.52,
+      "onRatio": 17.74,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.ok.on-text-on-bg",
+      "kind": "text",
+      "fgToken": "--state-ok-on",
+      "threshold": 4.5,
+      "ratio": 17.74,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.ok.ui-on-bg",
+      "kind": "ui",
+      "fgToken": "--state-ok",
+      "threshold": 3,
+      "ratio": 6.52,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.ok.text-on-surface",
+      "kind": "text",
+      "fgToken": "--state-ok",
+      "fgOnToken": "--state-ok-on",
+      "threshold": 4.5,
+      "hueRatio": 6.86,
+      "onRatio": 18.66,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.ok.on-text-on-surface",
+      "kind": "text",
+      "fgToken": "--state-ok-on",
+      "threshold": 4.5,
+      "ratio": 18.66,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.ok.ui-on-surface",
+      "kind": "ui",
+      "fgToken": "--state-ok",
+      "threshold": 3,
+      "ratio": 6.86,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.ok.text-on-tint",
+      "kind": "text",
+      "fgToken": "--state-ok",
+      "fgOnToken": "--state-ok-on",
+      "threshold": 4.5,
+      "hueRatio": 6.13,
+      "onRatio": 16.67,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.ok.on-text-on-tint",
+      "kind": "text",
+      "fgToken": "--state-ok-on",
+      "threshold": 4.5,
+      "ratio": 16.67,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.ok.ui-on-tint",
+      "kind": "ui",
+      "fgToken": "--state-ok",
+      "threshold": 3,
+      "ratio": 6.13,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.warn.text-on-bg",
+      "kind": "text",
+      "fgToken": "--state-warn",
+      "fgOnToken": "--state-warn-on",
+      "threshold": 4.5,
+      "hueRatio": 3.8,
+      "onRatio": 17.92,
+      "pass": true,
+      "mechanism": "condition-8-fallback(-on as text)"
+    },
+    {
+      "id": "state.warn.on-text-on-bg",
+      "kind": "text",
+      "fgToken": "--state-warn-on",
+      "threshold": 4.5,
+      "ratio": 17.92,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.warn.ui-on-bg",
+      "kind": "ui",
+      "fgToken": "--state-warn",
+      "threshold": 3,
+      "ratio": 3.8,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.warn.text-on-surface",
+      "kind": "text",
+      "fgToken": "--state-warn",
+      "fgOnToken": "--state-warn-on",
+      "threshold": 4.5,
+      "hueRatio": 4,
+      "onRatio": 18.85,
+      "pass": true,
+      "mechanism": "condition-8-fallback(-on as text)"
+    },
+    {
+      "id": "state.warn.on-text-on-surface",
+      "kind": "text",
+      "fgToken": "--state-warn-on",
+      "threshold": 4.5,
+      "ratio": 18.85,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.warn.ui-on-surface",
+      "kind": "ui",
+      "fgToken": "--state-warn",
+      "threshold": 3,
+      "ratio": 4,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.warn.text-on-tint",
+      "kind": "text",
+      "fgToken": "--state-warn",
+      "fgOnToken": "--state-warn-on",
+      "threshold": 4.5,
+      "hueRatio": 3.35,
+      "onRatio": 15.8,
+      "pass": true,
+      "mechanism": "condition-8-fallback(-on as text)"
+    },
+    {
+      "id": "state.warn.on-text-on-tint",
+      "kind": "text",
+      "fgToken": "--state-warn-on",
+      "threshold": 4.5,
+      "ratio": 15.8,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.warn.ui-on-tint",
+      "kind": "ui",
+      "fgToken": "--state-warn",
+      "threshold": 3,
+      "ratio": 3.35,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.err.text-on-bg",
+      "kind": "text",
+      "fgToken": "--state-err",
+      "fgOnToken": "--state-err-on",
+      "threshold": 4.5,
+      "hueRatio": 6.3,
+      "onRatio": 18,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.err.on-text-on-bg",
+      "kind": "text",
+      "fgToken": "--state-err-on",
+      "threshold": 4.5,
+      "ratio": 18,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.err.ui-on-bg",
+      "kind": "ui",
+      "fgToken": "--state-err",
+      "threshold": 3,
+      "ratio": 6.3,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.err.text-on-surface",
+      "kind": "text",
+      "fgToken": "--state-err",
+      "fgOnToken": "--state-err-on",
+      "threshold": 4.5,
+      "hueRatio": 6.63,
+      "onRatio": 18.92,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.err.on-text-on-surface",
+      "kind": "text",
+      "fgToken": "--state-err-on",
+      "threshold": 4.5,
+      "ratio": 18.92,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.err.ui-on-surface",
+      "kind": "ui",
+      "fgToken": "--state-err",
+      "threshold": 3,
+      "ratio": 6.63,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.err.text-on-tint",
+      "kind": "text",
+      "fgToken": "--state-err",
+      "fgOnToken": "--state-err-on",
+      "threshold": 4.5,
+      "hueRatio": 5.62,
+      "onRatio": 16.04,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.err.on-text-on-tint",
+      "kind": "text",
+      "fgToken": "--state-err-on",
+      "threshold": 4.5,
+      "ratio": 16.04,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.err.ui-on-tint",
+      "kind": "ui",
+      "fgToken": "--state-err",
+      "threshold": 3,
+      "ratio": 5.62,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.info.text-on-bg",
+      "kind": "text",
+      "fgToken": "--state-info",
+      "fgOnToken": "--state-info-on",
+      "threshold": 4.5,
+      "hueRatio": 5.6,
+      "onRatio": 17.87,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.info.on-text-on-bg",
+      "kind": "text",
+      "fgToken": "--state-info-on",
+      "threshold": 4.5,
+      "ratio": 17.87,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.info.ui-on-bg",
+      "kind": "ui",
+      "fgToken": "--state-info",
+      "threshold": 3,
+      "ratio": 5.6,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.info.text-on-surface",
+      "kind": "text",
+      "fgToken": "--state-info",
+      "fgOnToken": "--state-info-on",
+      "threshold": 4.5,
+      "hueRatio": 5.88,
+      "onRatio": 18.79,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.info.on-text-on-surface",
+      "kind": "text",
+      "fgToken": "--state-info-on",
+      "threshold": 4.5,
+      "ratio": 18.79,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.info.ui-on-surface",
+      "kind": "ui",
+      "fgToken": "--state-info",
+      "threshold": 3,
+      "ratio": 5.88,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.info.text-on-tint",
+      "kind": "text",
+      "fgToken": "--state-info",
+      "fgOnToken": "--state-info-on",
+      "threshold": 4.5,
+      "hueRatio": 5.18,
+      "onRatio": 16.56,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.info.on-text-on-tint",
+      "kind": "text",
+      "fgToken": "--state-info-on",
+      "threshold": 4.5,
+      "ratio": 16.56,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.info.ui-on-tint",
+      "kind": "ui",
+      "fgToken": "--state-info",
+      "threshold": 3,
+      "ratio": 5.18,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.neutral.text-on-bg",
+      "kind": "text",
+      "fgToken": "--state-neutral",
+      "fgOnToken": "--state-neutral-on",
+      "threshold": 4.5,
+      "hueRatio": 4.08,
+      "onRatio": 17.24,
+      "pass": true,
+      "mechanism": "condition-8-fallback(-on as text)"
+    },
+    {
+      "id": "state.neutral.on-text-on-bg",
+      "kind": "text",
+      "fgToken": "--state-neutral-on",
+      "threshold": 4.5,
+      "ratio": 17.24,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.neutral.ui-on-bg",
+      "kind": "ui",
+      "fgToken": "--state-neutral",
+      "threshold": 3,
+      "ratio": 4.08,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.neutral.text-on-surface",
+      "kind": "text",
+      "fgToken": "--state-neutral",
+      "fgOnToken": "--state-neutral-on",
+      "threshold": 4.5,
+      "hueRatio": 4.29,
+      "onRatio": 18.13,
+      "pass": true,
+      "mechanism": "condition-8-fallback(-on as text)"
+    },
+    {
+      "id": "state.neutral.on-text-on-surface",
+      "kind": "text",
+      "fgToken": "--state-neutral-on",
+      "threshold": 4.5,
+      "ratio": 18.13,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.neutral.ui-on-surface",
+      "kind": "ui",
+      "fgToken": "--state-neutral",
+      "threshold": 3,
+      "ratio": 4.29,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.neutral.text-on-tint",
+      "kind": "text",
+      "fgToken": "--state-neutral",
+      "fgOnToken": "--state-neutral-on",
+      "threshold": 4.5,
+      "hueRatio": 3.76,
+      "onRatio": 15.89,
+      "pass": true,
+      "mechanism": "condition-8-fallback(-on as text)"
+    },
+    {
+      "id": "state.neutral.on-text-on-tint",
+      "kind": "text",
+      "fgToken": "--state-neutral-on",
+      "threshold": 4.5,
+      "ratio": 15.89,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.neutral.ui-on-tint",
+      "kind": "ui",
+      "fgToken": "--state-neutral",
+      "threshold": 3,
+      "ratio": 3.76,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.violet.text-on-bg",
+      "kind": "text",
+      "fgToken": "--state-violet",
+      "fgOnToken": "--state-violet-on",
+      "threshold": 4.5,
+      "hueRatio": 6.66,
+      "onRatio": 18.04,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.violet.on-text-on-bg",
+      "kind": "text",
+      "fgToken": "--state-violet-on",
+      "threshold": 4.5,
+      "ratio": 18.04,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.violet.ui-on-bg",
+      "kind": "ui",
+      "fgToken": "--state-violet",
+      "threshold": 3,
+      "ratio": 6.66,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.violet.text-on-surface",
+      "kind": "text",
+      "fgToken": "--state-violet",
+      "fgOnToken": "--state-violet-on",
+      "threshold": 4.5,
+      "hueRatio": 7,
+      "onRatio": 18.97,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.violet.on-text-on-surface",
+      "kind": "text",
+      "fgToken": "--state-violet-on",
+      "threshold": 4.5,
+      "ratio": 18.97,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.violet.ui-on-surface",
+      "kind": "ui",
+      "fgToken": "--state-violet",
+      "threshold": 3,
+      "ratio": 7,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.violet.text-on-tint",
+      "kind": "text",
+      "fgToken": "--state-violet",
+      "fgOnToken": "--state-violet-on",
+      "threshold": 4.5,
+      "hueRatio": 5.74,
+      "onRatio": 15.54,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.violet.on-text-on-tint",
+      "kind": "text",
+      "fgToken": "--state-violet-on",
+      "threshold": 4.5,
+      "ratio": 15.54,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "state.violet.ui-on-tint",
+      "kind": "ui",
+      "fgToken": "--state-violet",
+      "threshold": 3,
+      "ratio": 5.74,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "ink.ink-on-bg",
+      "kind": "text",
+      "fgToken": "--on-surface",
+      "threshold": 4.5,
+      "ratio": 18.46,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "ink.muted-on-bg",
+      "kind": "text",
+      "fgToken": "--on-surface-muted",
+      "threshold": 4.5,
+      "ratio": 5.37,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "ink.faint-on-bg",
+      "kind": "text",
+      "fgToken": "--on-surface-faint",
+      "threshold": 3,
+      "ratio": 4.07,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "ink.ink-on-surface",
+      "kind": "text",
+      "fgToken": "--on-surface",
+      "threshold": 4.5,
+      "ratio": 19.41,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "ink.muted-on-surface",
+      "kind": "text",
+      "fgToken": "--on-surface-muted",
+      "threshold": 4.5,
+      "ratio": 5.49,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "ink.faint-on-surface",
+      "kind": "text",
+      "fgToken": "--on-surface-faint",
+      "threshold": 3,
+      "ratio": 4.28,
+      "pass": true,
+      "mechanism": "direct"
+    },
+    {
+      "id": "alias.proposed-is-violet",
+      "kind": "governance",
+      "threshold": null,
+      "pass": true,
+      "mechanism": "alias-chain"
+    }
+  ],
+  "stats": {
+    "--bg": {
+      "declared": "oklch(0.982 0.005 85)",
+      "rgb": [
+        251,
+        249,
+        245
+      ],
+      "L": 0.98,
+      "C": 0.02915,
+      "H": 169.52,
+      "luminance": 0.95
+    },
+    "--surface": {
+      "declared": "oklch(1 0 0)",
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "L": 1,
+      "C": 0.030989999999999997,
+      "H": 180.75,
+      "luminance": 1
+    },
+    "--surface-raised": {
+      "declared": "oklch(1 0 0)",
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "L": 1,
+      "C": 0.030989999999999997,
+      "H": 180.75,
+      "luminance": 1
+    },
+    "--surface-sunken": {
+      "declared": "oklch(0.965 0.004 85)",
+      "rgb": [
+        245,
+        243,
+        240
+      ],
+      "L": 0.96,
+      "C": 0.02828,
+      "H": 171.74,
+      "luminance": 0.9
+    },
+    "--on-surface": {
+      "declared": "oklch(0.16 0.008 85)",
+      "rgb": [
+        15,
+        13,
+        9
+      ],
+      "L": 0.16,
+      "C": 0.009089999999999999,
+      "H": 105.18,
+      "luminance": 0
+    },
+    "--on-surface-muted": {
+      "declared": "oklch(0.16 0.008 85 / 0.62)",
+      "rgb": [
+        106,
+        105,
+        102
+      ],
+      "L": 0.52,
+      "C": 0.01592,
+      "H": 163.17,
+      "luminance": 0.14
+    },
+    "--on-surface-faint": {
+      "declared": "oklch(0.58 0.005 85)",
+      "rgb": [
+        124,
+        122,
+        119
+      ],
+      "L": 0.58,
+      "C": 0.01654,
+      "H": 163.06,
+      "luminance": 0.2
+    },
+    "--border": {
+      "declared": "oklch(0 0 0 / 0.08)",
+      "rgb": [
+        235,
+        235,
+        235
+      ],
+      "L": 0.94,
+      "C": 0.02913,
+      "H": 180.75,
+      "luminance": 0.83
+    },
+    "--accent": {
+      "declared": "oklch(0.16 0.008 85)",
+      "rgb": [
+        15,
+        13,
+        9
+      ],
+      "L": 0.16,
+      "C": 0.009089999999999999,
+      "H": 105.18,
+      "luminance": 0
+    },
+    "--on-accent": {
+      "declared": "oklch(0.99 0.003 85)",
+      "rgb": [
+        253,
+        252,
+        249
+      ],
+      "L": 0.99,
+      "C": 0.03015,
+      "H": 172.94,
+      "luminance": 0.97
+    },
+    "--state-ok": {
+      "declared": "oklch(0.45 0.1 175)",
+      "rgb": [
+        0,
+        103,
+        82
+      ],
+      "L": 0.46,
+      "C": 0.10279,
+      "H": 173.51,
+      "luminance": 0.1
+    },
+    "--state-ok-on": {
+      "declared": "oklch(0.18 0.02 175)",
+      "rgb": [
+        8,
+        21,
+        17
+      ],
+      "L": 0.18,
+      "C": 0.02616,
+      "H": 174.23,
+      "luminance": 0.01
+    },
+    "--state-ok-tint": {
+      "declared": "oklch(0.96 0.015 175)",
+      "rgb": [
+        232,
+        245,
+        241
+      ],
+      "L": 0.96,
+      "C": 0.04464,
+      "H": 179.1,
+      "luminance": 0.89
+    },
+    "--state-warn": {
+      "declared": "oklch(0.6 0.13 80)",
+      "rgb": [
+        168,
+        118,
+        0
+      ],
+      "L": 0.6,
+      "C": 0.12489,
+      "H": 79.04,
+      "luminance": 0.21
+    },
+    "--state-warn-on": {
+      "declared": "oklch(0.18 0.03 80)",
+      "rgb": [
+        24,
+        16,
+        3
+      ],
+      "L": 0.18,
+      "C": 0.02923,
+      "H": 82.87,
+      "luminance": 0.01
+    },
+    "--state-warn-tint": {
+      "declared": "oklch(0.94 0.045 80)",
+      "rgb": [
+        251,
+        233,
+        202
+      ],
+      "L": 0.94,
+      "C": 0.04628,
+      "H": 106.64,
+      "luminance": 0.83
+    },
+    "--state-err": {
+      "declared": "oklch(0.5 0.19 25)",
+      "rgb": [
+        183,
+        24,
+        36
+      ],
+      "L": 0.5,
+      "C": 0.18861,
+      "H": 25.09,
+      "luminance": 0.11
+    },
+    "--state-err-on": {
+      "declared": "oklch(0.18 0.03 25)",
+      "rgb": [
+        29,
+        12,
+        11
+      ],
+      "L": 0.18,
+      "C": 0.02725,
+      "H": 26.32,
+      "luminance": 0.01
+    },
+    "--state-err-tint": {
+      "declared": "oklch(0.95 0.03 25)",
+      "rgb": [
+        255,
+        231,
+        228
+      ],
+      "L": 0.94,
+      "C": 0.011640000000000001,
+      "H": 100.69,
+      "luminance": 0.84
+    },
+    "--state-info": {
+      "declared": "oklch(0.5 0.12 240)",
+      "rgb": [
+        0,
+        106,
+        160
+      ],
+      "L": 0.5,
+      "C": 0.15206999999999998,
+      "H": 223.13,
+      "luminance": 0.13
+    },
+    "--state-info-on": {
+      "declared": "oklch(0.18 0.03 240)",
+      "rgb": [
+        5,
+        19,
+        29
+      ],
+      "L": 0.18,
+      "C": 0.03811,
+      "H": 222.04,
+      "luminance": 0.01
+    },
+    "--state-info-tint": {
+      "declared": "oklch(0.955 0.025 240)",
+      "rgb": [
+        226,
+        243,
+        255
+      ],
+      "L": 0.95,
+      "C": 0.05192,
+      "H": 203.97,
+      "luminance": 0.87
+    },
+    "--state-neutral": {
+      "declared": "oklch(0.58 0.004 260)",
+      "rgb": [
+        121,
+        122,
+        125
+      ],
+      "L": 0.58,
+      "C": 0.019530000000000002,
+      "H": 194.7,
+      "luminance": 0.19
+    },
+    "--state-neutral-on": {
+      "declared": "oklch(0.2 0.01 260)",
+      "rgb": [
+        19,
+        22,
+        27
+      ],
+      "L": 0.2,
+      "C": 0.015380000000000001,
+      "H": 225.98,
+      "luminance": 0.01
+    },
+    "--state-neutral-tint": {
+      "declared": "oklch(0.955 0.005 260)",
+      "rgb": [
+        238,
+        240,
+        244
+      ],
+      "L": 0.95,
+      "C": 0.03201,
+      "H": 191.07,
+      "luminance": 0.87
+    },
+    "--state-violet": {
+      "declared": "oklch(0.48 0.16 295)",
+      "rgb": [
+        103,
+        68,
+        172
+      ],
+      "L": 0.47,
+      "C": 0.14508000000000001,
+      "H": 273.51,
+      "luminance": 0.1
+    },
+    "--state-violet-on": {
+      "declared": "oklch(0.18 0.04 295)",
+      "rgb": [
+        19,
+        13,
+        33
+      ],
+      "L": 0.18,
+      "C": 0.03683,
+      "H": 273.71,
+      "luminance": 0.01
+    },
+    "--state-violet-tint": {
+      "declared": "oklch(0.94 0.06 310)",
+      "rgb": [
+        248,
+        225,
+        255
+      ],
+      "L": 0.93,
+      "C": 0.0316,
+      "H": 270.15,
+      "luminance": 0.81
+    },
+    "--state-proposed": {
+      "declared": "oklch(0.48 0.16 295)",
+      "rgb": [
+        103,
+        68,
+        172
+      ],
+      "L": 0.47,
+      "C": 0.14508000000000001,
+      "H": 273.51,
+      "luminance": 0.1
+    },
+    "--state-proposed-on": {
+      "declared": "oklch(0.18 0.04 295)",
+      "rgb": [
+        19,
+        13,
+        33
+      ],
+      "L": 0.18,
+      "C": 0.03683,
+      "H": 273.71,
+      "luminance": 0.01
+    },
+    "--state-proposed-tint": {
+      "declared": "oklch(0.94 0.06 310)",
+      "rgb": [
+        248,
+        225,
+        255
+      ],
+      "L": 0.93,
+      "C": 0.0316,
+      "H": 270.15,
+      "luminance": 0.81
+    }
+  },
+  "missingTokens": [],
+  "namedRisks": {
+    "amberAsText": [
+      {
+        "id": "state.warn.text-on-bg",
+        "kind": "text",
+        "fgToken": "--state-warn",
+        "fgOnToken": "--state-warn-on",
+        "threshold": 4.5,
+        "hueRatio": 3.8,
+        "onRatio": 17.92,
+        "pass": true,
+        "mechanism": "condition-8-fallback(-on as text)"
+      },
+      {
+        "id": "state.warn.text-on-surface",
+        "kind": "text",
+        "fgToken": "--state-warn",
+        "fgOnToken": "--state-warn-on",
+        "threshold": 4.5,
+        "hueRatio": 4,
+        "onRatio": 18.85,
+        "pass": true,
+        "mechanism": "condition-8-fallback(-on as text)"
+      },
+      {
+        "id": "state.warn.text-on-tint",
+        "kind": "text",
+        "fgToken": "--state-warn",
+        "fgOnToken": "--state-warn-on",
+        "threshold": 4.5,
+        "hueRatio": 3.35,
+        "onRatio": 15.8,
+        "pass": true,
+        "mechanism": "condition-8-fallback(-on as text)"
+      }
+    ],
+    "violetOnTint": [
+      {
+        "id": "state.violet.text-on-tint",
+        "kind": "text",
+        "fgToken": "--state-violet",
+        "fgOnToken": "--state-violet-on",
+        "threshold": 4.5,
+        "hueRatio": 5.74,
+        "onRatio": 15.54,
+        "pass": true,
+        "mechanism": "direct"
+      }
+    ]
+  },
+  "allPass": true,
+  "failures": [],
+  "generatedAtUtc": "2026-11-20T12:35:33.863Z"
+}

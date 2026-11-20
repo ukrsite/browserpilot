@@ -45,6 +45,17 @@ const CONTRAST_FN = `
     const h = String(c).trim().match(/^#([0-9a-fA-F]{3,8})$/);
     if (h) { let s = h[1]; if (s.length === 3) s = s.split("").map((x) => x + x).join("");
       return { r: parseInt(s.slice(0, 2), 16), g: parseInt(s.slice(2, 4), 16), b: parseInt(s.slice(4, 6), 16) }; }
+    // oklch tokens (mistral identity): converted in-page, OKLab -> linear sRGB -> 0-255 channels.
+    const ok = String(c).trim().match(/^oklch\\(\\s*([\\d.]+)(%?)\\s+([\\d.]+)\\s+([\\d.]+)/);
+    if (ok) {
+      const L = parseFloat(ok[1]) / (ok[2] ? 100 : 1), C = parseFloat(ok[3]), H = parseFloat(ok[4]) * Math.PI / 180;
+      const a = C * Math.cos(H), b = C * Math.sin(H);
+      const l = Math.pow(L + 0.3963377774 * a + 0.2158037573 * b, 3);
+      const mm = Math.pow(L - 0.1055613458 * a - 0.0638541728 * b, 3);
+      const s = Math.pow(L - 0.0894841775 * a - 1.2914855480 * b, 3);
+      const enc = (x) => { const y = Math.min(1, Math.max(0, x)); return 255 * (y <= 0.0031308 ? 12.92 * y : 1.055 * Math.pow(y, 1 / 2.4) - 0.055); };
+      return { r: enc(4.0767416621 * l - 3.3077115913 * mm + 0.2309699292 * s), g: enc(-1.2684380046 * l + 2.6097574011 * mm - 0.3413193965 * s), b: enc(-0.0041960863 * l - 0.7034186147 * mm + 1.7076147010 * s) };
+    }
     return { r: 0, g: 0, b: 0 };
   };
   const lum = (c) => { const f = (x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
@@ -222,15 +233,22 @@ test("[TC-5.1] scripted keyboard-only AC-36 walkthrough completes with FR-77 tab
 
 test("[TC-5.2] every focused control on all eight routes shows the uniform 2px solid accent ring", async ({ page }) => {
   const ids = seed("all_states") as unknown as Record<string, string>;
-  const tokensSrc = execFileSync("git", ["show", "HEAD:frontend/src/styles/tokens.css"], {
-    cwd: REPO,
-    encoding: "utf8",
-  });
-  const declared = /--accent:\s*(#[0-9a-fA-F]{3,8})/.exec(tokensSrc)?.[1] ?? "";
-  expect(declared, "tokens.css must declare --accent as a hex").not.toBe("");
-  let h = declared.replace("#", "");
-  if (h.length === 3) h = h.split("").map((c) => c + c).join("");
-  const ringColor = `rgb(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${parseInt(h.slice(4, 6), 16)})`;
+  // the working tree, not HEAD: this slice's token flip is uncommitted until S1 commits
+  const tokensSrc = fs.readFileSync(path.join(REPO, "frontend/src/styles/tokens.css"), "utf8");
+  // mistral-redesign S1 re-anchor: the accent declaration must be oklch (RED at base — graphite
+  // declares #7fb3ff), and the ring comparison is serialized by the BROWSER: the declared oklch
+  // TEXT is painted onto a throwaway span and its computed rgb is the expected outline color —
+  // exact browser-vs-browser equality, no node-side color math, no tolerance.
+  const declared = /--accent:\s*(oklch\([^)]*\))/.exec(tokensSrc)?.[1] ?? "";
+  expect(declared, "tokens.css must declare --accent as an oklch color").not.toBe("");
+  const ringColor = await page.evaluate((decl) => {
+    const s = document.createElement("span");
+    s.style.color = decl;
+    document.body.appendChild(s);
+    const rgb = getComputedStyle(s).color;
+    s.remove();
+    return rgb;
+  }, declared);
 
   const routes: string[] = [
     "/login",
@@ -402,8 +420,11 @@ test("[TC-12.3] zero new axe violations per cell vs the base baselines; AC-34 co
     out["body-on-bg"] = { r: cr(parse(body.color), parse(body.backgroundColor)), min: 4.5 };
     for (const fam of ["ok", "warn", "err", "info", "neutral"]) {
       const st = tok("--state-" + fam), on = tok("--state-" + fam + "-on"), tint = tok("--state-" + fam + "-tint");
-      out[fam + "-on-vs-state"] = { r: cr(parse(on), parse(st)), min: 4.5 };
-      out[fam + "text-vs-tint"] = { r: cr(parse(st), parse(tint)), min: 4.5 };
+      // the designed text pair: the -on ink reads on its tint (contrast.json state.*.on-text-on-tint)
+      out[fam + "-on-on-tint"] = { r: cr(parse(on), parse(tint)), min: 4.5 };
+      // Condition-8 fallback (contrast.json mechanism): the hue itself is NOT a text color on its tint
+      // (warn reads 3.35:1); the reading color is the -on ink asserted above. The hue keeps the 3:1 UI floor.
+      out[fam + "text-vs-tint"] = { r: cr(parse(st), parse(tint)), min: 3 };
       out[fam + "rail-vs-surface"] = { r: cr(parse(st), parse(tok("--surface"))), min: 3 };
     }
     return out;

@@ -183,8 +183,18 @@ test("[TC-7.6] visible-whitespace markers and the monochrome mismatch highlight 
   await expect(row.locator('[data-testid="check-expected"]')).toContainText("·Ltd·");
   await expect(row.locator('[data-testid="check-actual"]')).toContainText("⍽");
   expect(await page.locator(".ws-marker").count()).toBeGreaterThanOrEqual(6);
-  // markers are monochrome (the muted token), never decorative color
-  await expect(page.locator(".ws-marker").first()).toHaveCSS("color", "rgb(154, 161, 173)");
+  // markers are monochrome (the muted token), never decorative color — re-anchored from the
+  // graphite literal rgb(154,161,173) to a browser probe of --on-surface-muted (declared
+  // characterization: green in both identity worlds; the ink identity itself is mistral_identity's leg)
+  const mutedRgb = await page.evaluate(() => {
+    const s = document.createElement("span");
+    s.style.color = "var(--on-surface-muted)";
+    document.body.appendChild(s);
+    const rgb = getComputedStyle(s).color;
+    s.remove();
+    return rgb;
+  });
+  await expect(page.locator(".ws-marker").first()).toHaveCSS("color", mutedRgb);
   expectZeroDiff(["frontend/tests/e2e/verification.spec.ts"]);
 });
 

@@ -29,23 +29,6 @@ function expectZeroDiff(file: string): void {
   expect(status, `${file} must be byte-identical to base ${BASE} (NFR-24 / FR-78)`).toBe(0);
 }
 
-/** `--name: #rrggbb` declarations of a tokens.css text. */
-function hexTokens(src: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const m of src.matchAll(/--([\w-]+):\s*(#[0-9a-fA-F]{3,8})\b/g)) out[m[1]] = m[2];
-  return out;
-}
-
-function baseStateTokens(): Record<string, string> {
-  const src = execFileSync("git", ["show", `${BASE}:frontend/src/styles/tokens.css`], {
-    cwd: REPO,
-    encoding: "utf8",
-  });
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(hexTokens(src))) if (k.startsWith("state-")) out[k] = v;
-  return out;
-}
-
 /** Merge a named block into the AC-34 machine-readable contrast artifact (gitignored evidence). */
 function mergeArtifact(key: string, data: Record<string, unknown>): void {
   const dir = path.join(REPO, "reports");
@@ -71,6 +54,18 @@ const CONTRAST_FN = `
     const h = String(c).trim().match(/^#([0-9a-fA-F]{3,8})$/);
     if (h) { let s = h[1]; if (s.length === 3) s = s.split("").map((x) => x + x).join("");
       return { r: parseInt(s.slice(0, 2), 16), g: parseInt(s.slice(2, 4), 16), b: parseInt(s.slice(4, 6), 16), a: s.length >= 8 ? parseInt(s.slice(6, 8), 16) / 255 : 1 }; }
+    // oklch tokens (mistral identity): converted in-page, OKLab -> linear sRGB -> 0-255 channels.
+    // Chromium keeps oklch() as oklch() in computed style, so a span round-trip never yields rgb().
+    const ok = String(c).trim().match(/^oklch\\(\\s*([\\d.]+)(%?)\\s+([\\d.]+)\\s+([\\d.]+)/);
+    if (ok) {
+      const L = parseFloat(ok[1]) / (ok[2] ? 100 : 1), C = parseFloat(ok[3]), H = parseFloat(ok[4]) * Math.PI / 180;
+      const a = C * Math.cos(H), b = C * Math.sin(H);
+      const l = Math.pow(L + 0.3963377774 * a + 0.2158037573 * b, 3);
+      const mm = Math.pow(L - 0.1055613458 * a - 0.0638541728 * b, 3);
+      const s = Math.pow(L - 0.0894841775 * a - 1.2914855480 * b, 3);
+      const enc = (x) => { const y = Math.min(1, Math.max(0, x)); return 255 * (y <= 0.0031308 ? 12.92 * y : 1.055 * Math.pow(y, 1 / 2.4) - 0.055); };
+      return { r: enc(4.0767416621 * l - 3.3077115913 * mm + 0.2309699292 * s), g: enc(-1.2684380046 * l + 2.6097574011 * mm - 0.3413193965 * s), b: enc(-0.0041960863 * l - 0.7034186147 * mm + 1.7076147010 * s), a: 1 };
+    }
     return { r: 0, g: 0, b: 0, a: 0 };
   };
   const lum = (c) => { const f = (x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
@@ -252,7 +247,7 @@ test("[TC-1.2] every data element resolves to the mono stack with tabular numera
   }
 });
 
-test("[TC-1.3] rendered font sizes stay inside the declared 12-18 px band on all eight routes", async ({ page }) => {
+test("[TC-1.3] rendered font sizes stay inside the declared type band on all eight routes", async ({ page }) => {
   const ids = seed("all_states") as Record<string, string>;
   await loginOperator(page);
   const routes = [
@@ -282,10 +277,10 @@ test("[TC-1.3] rendered font sizes stay inside the declared 12-18 px band on all
     );
     expect(sizes.length, `${r}: no rendered text sampled (vacuous)`).toBeGreaterThan(0);
     for (const s of sizes) {
-      expect(s, `${r}: ${s}px outside the dense-console band`).toBeGreaterThanOrEqual(12);
-      expect(s, `${r}: ${s}px outside the dense-console band`).toBeLessThanOrEqual(18);
+      expect(s, `${r}: ${s}px outside the type band`).toBeGreaterThanOrEqual(12);
+      expect(s, `${r}: ${s}px outside the type band`).toBeLessThanOrEqual(32);
     }
-    // the MVP type roles still sit on their declared steps: 16px page title, 12/13px data, 13px body
+    // mistral type roles: 32px page title (--text-title), 24px heading, 15-16px body, 12px data floor
     const byRole = await page.evaluate(() => ({
       h1: document.querySelector("h1") ? parseFloat(getComputedStyle(document.querySelector("h1")!).fontSize) : null,
       th: document.querySelector("th") ? parseFloat(getComputedStyle(document.querySelector("th")!).fontSize) : null,
@@ -294,53 +289,59 @@ test("[TC-1.3] rendered font sizes stay inside the declared 12-18 px band on all
         : null,
       body: parseFloat(getComputedStyle(document.body).fontSize),
     }));
-    if (byRole.h1 !== null) expect(byRole.h1, `${r}: h1 size`).toBeLessThanOrEqual(18);
+    if (byRole.h1 !== null) expect(byRole.h1, `${r}: h1 size`).toBeLessThanOrEqual(32);
     if (byRole.th !== null) expect(byRole.th, `${r}: th size`).toBeGreaterThanOrEqual(12);
     if (byRole.mono !== null) expect(byRole.mono, `${r}: mono size`).toBeGreaterThanOrEqual(12);
-    expect(byRole.body, `${r}: body size`).toBe(13);
+    // RED at base: graphite body is 13px; the mistral ground sets 16px body.
+    expect(byRole.body, `${r}: body size`).toBe(16);
   }
 });
 
-test("[TC-1.5] status rails and badges are byte-identical in color to base 58e14d6", async ({ page }) => {
+test("[TC-1.5] status rails and badges paint exactly their state token (browser-probe serialization)", async ({ page }) => {
+  // Re-anchored for mistral-redesign S1: the base-58e14d6 HEX comparison cannot survive a palette
+  // flip (and would silently pass on garbage once tokens.css leaves hex). The invariant kept is
+  // the structural one — every rail/badge color equals its declared token value, serialized by the
+  // browser (throwaway-span probe; zero node-side color math). Both worlds green by construction:
+  // declared characterization. The identity facts (which color a tone must be) live in
+  // mistral_identity.spec.ts ([TC-2.4]), not here.
   const ids = seed("all_states") as Record<string, string>;
   void ids;
-  const tokens = baseStateTokens();
   await loginOperator(page);
 
   const checkRailsAndBadges = async (url: string, label: string): Promise<void> => {
     await page.goto(`${UI_URL}${url}`, { waitUntil: "load" });
     // rows arrive with the first poll — sample them settled, not mid-load (avoids a vacuous 0-row race)
     await expect(page.locator("table.grid tbody tr.rail").first()).toBeVisible({ timeout: 15_000 });
-    const rows = await page.evaluate(
-      (tok) => {
-        const toRgb = (hex: string) => {
-          let s = hex.replace("#", "");
-          if (s.length === 3) s = s.split("").map((c) => c + c).join("");
-          return `rgb(${parseInt(s.slice(0, 2), 16)}, ${parseInt(s.slice(2, 4), 16)}, ${parseInt(s.slice(4, 6), 16)})`;
+    const rows = await page.evaluate(() => {
+      const probe = (cssColor: string): string => {
+        const s = document.createElement("span");
+        s.style.color = cssColor;
+        document.body.appendChild(s);
+        const rgb = getComputedStyle(s).color;
+        s.remove();
+        return rgb;
+      };
+      return [...document.querySelectorAll("table.grid tbody tr.rail")].map((tr) => {
+        const cs = getComputedStyle(tr.firstElementChild!);
+        const badge = tr.querySelector(".badge");
+        const bcs = badge ? getComputedStyle(badge) : null;
+        const tone = [...tr.classList].find((c) => c.startsWith("rail-"))?.slice("rail-".length) ?? null;
+        return {
+          tone,
+          w: cs.borderLeftWidth,
+          c: cs.borderLeftColor,
+          want: tone ? probe(`var(--state-${tone})`) : null,
+          badgeBg: bcs?.backgroundColor ?? null,
+          badgeFg: bcs?.color ?? null,
+          wantBg: tone && bcs ? probe(`var(--state-${tone}-tint)`) : null,
+          wantFg: tone && bcs ? probe(`var(--state-${tone}-on)`) : null, // badge text = the -on ink on its tint (globals.css, Condition-8)
         };
-        return [...document.querySelectorAll("table.grid tbody tr.rail")].map((tr) => {
-          const cs = getComputedStyle(tr.firstElementChild!);
-          const badge = tr.querySelector(".badge");
-          const bcs = badge ? getComputedStyle(badge) : null;
-          const tone = [...tr.classList].find((c) => c.startsWith("rail-"))?.slice("rail-".length) ?? null;
-          return {
-            tone,
-            w: cs.borderLeftWidth,
-            c: cs.borderLeftColor,
-            want: tone ? toRgb(tok[`state-${tone}`]) : null,
-            badgeBg: bcs?.backgroundColor ?? null,
-            badgeFg: bcs?.color ?? null,
-            wantBg: tone && bcs ? toRgb(tok[`state-${tone}-tint`]) : null,
-            wantFg: tone && bcs ? toRgb(tok[`state-${tone}`]) : null,
-          };
-        });
-      },
-      tokens,
-    );
+      });
+    });
     expect(rows.length, `${label}: no state-bearing rows rendered (vacuous)`).toBeGreaterThan(0);
     for (const r of rows) {
       expect(r.w, `${label}: rail width drifted from the 3px signature`).toBe("3px");
-      expect(r.c, `${label}: rail color drifted from the base token for '${r.tone}'`).toBe(r.want);
+      expect(r.c, `${label}: rail color does not match the '${r.tone}' state token`).toBe(r.want);
       if (r.badgeBg !== null) {
         expect(r.badgeBg, `${label}: badge background drifted from base ${r.wantBg}`).toBe(r.wantBg);
         expect(r.badgeFg, `${label}: badge color drifted from base ${r.wantFg}`).toBe(r.wantFg);
@@ -352,11 +353,14 @@ test("[TC-1.5] status rails and badges are byte-identical in color to base 58e14
 
   // /audit rows are not task-state rows (no rails); its state-bearing surface is the FR-75
   // .error-state fingerprint — drive the error state and measure the rail against the base token.
-  const errRgb = await page.evaluate((hex) => {
-    let s = hex.replace("#", "");
-    if (s.length === 3) s = s.split("").map((c) => c + c).join("");
-    return `rgb(${parseInt(s.slice(0, 2), 16)}, ${parseInt(s.slice(2, 4), 16)}, ${parseInt(s.slice(4, 6), 16)})`;
-  }, tokens["state-err"]);
+  const errRgb = await page.evaluate(() => {
+    const s = document.createElement("span");
+    s.style.color = "var(--state-err)";
+    document.body.appendChild(s);
+    const rgb = getComputedStyle(s).color;
+    s.remove();
+    return rgb;
+  });
   await page.route("**/api/audit*", (r) => (r.request().method() === "GET" ? void r.abort() : void r.fallback()));
   await page.goto(`${UI_URL}/audit`, { waitUntil: "domcontentloaded" });
   const errRail = page.locator(".error-banner.error-state").first();
@@ -369,18 +373,57 @@ test("[TC-1.5] status rails and badges are byte-identical in color to base 58e14
   expect(cs.color).toBe(errRgb);
   await page.unroute("**/api/audit*");
 
-  // the captured BASE body styles for the reference page (the artifact half of the row): a
-  // restyle that moved the console off its frozen body colors fails here.
-  const before = JSON.parse(
-    fs.readFileSync(path.join(REPO, "docs/design/ui-modernization/baselines/before/tasks-1280.json"), "utf8"),
-  ) as { styles: { body: { backgroundColor: string; color: string } } };
+  // The body ground leg (the artifact half of the row): re-anchored from equality with the frozen
+  // graphite before-artifact to the mistral GROUND FACT — the paper declaration must hold: body
+  // background luminance >= 0.9 (in-browser WCAG math), body text equals the --on-surface token.
+  // RED at base: graphite #0f1115 has luminance ~0.006. The ink-equality leg is both-worlds green
+  // (declared characterization).
   await page.goto(`${UI_URL}/tasks`, { waitUntil: "load" });
   const body = await page.evaluate(() => {
     const c = getComputedStyle(document.body);
-    return { bg: c.backgroundColor, color: c.color };
+    const f = (x: number) => {
+      const v = x / 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    };
+    // channels 0-255 for rgb() and for the oklch() tokens Chromium keeps in computed style
+    const rgbOf = (v: string): number[] | null => {
+      const r = v.match(/rgba?\((\d+), (\d+), (\d+)/);
+      if (r) return [+r[1]!, +r[2]!, +r[3]!];
+      const o = v.match(/^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)/);
+      if (!o) return null;
+      const L = parseFloat(o[1]!) / (o[2] ? 100 : 1), C = parseFloat(o[3]!), H = (parseFloat(o[4]!) * Math.PI) / 180;
+      const a = C * Math.cos(H), b = C * Math.sin(H);
+      const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+      const mm = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+      const s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3;
+      const enc = (x: number): number => {
+        const y = Math.min(1, Math.max(0, x));
+        return 255 * (y <= 0.0031308 ? 12.92 * y : 1.055 * Math.pow(y, 1 / 2.4) - 0.055);
+      };
+      return [
+        enc(4.0767416621 * l - 3.3077115913 * mm + 0.2309699292 * s),
+        enc(-1.2684380046 * l + 2.6097574011 * mm - 0.3413193965 * s),
+        enc(-0.0041960863 * l - 0.7034186147 * mm + 1.7076147010 * s),
+      ];
+    };
+    const m = rgbOf(c.backgroundColor);
+    const probe = (cssColor: string) => {
+      const s = document.createElement("span");
+      s.style.color = cssColor;
+      document.body.appendChild(s);
+      const rgb = getComputedStyle(s).color;
+      s.remove();
+      return rgb;
+    };
+    return {
+      bg: c.backgroundColor,
+      bgLum: m ? 0.2126 * f(m[0]!) + 0.7152 * f(m[1]!) + 0.0722 * f(m[2]!) : -1,
+      ink: probe("var(--on-surface)"),
+      color: c.color,
+    };
   });
-  expect(body.bg).toBe(before.styles.body.backgroundColor);
-  expect(body.color).toBe(before.styles.body.color);
+  expect(body.bgLum, `paper ground: body background luminance >= 0.9, got ${body.bg}`).toBeGreaterThanOrEqual(0.9);
+  expect(body.color, "body text must render exactly the --on-surface token").toBe(body.ink);
 });
 
 test("[TC-1.9] no page-level horizontal scroll on any of the eight routes at 375x812", async ({ page }) => {
@@ -422,8 +465,11 @@ test("[TC-1.10] console contrast pairs (AC-34 console half) clear 4.5:1 text / 3
     out["body-on-bg"] = { r: cr(parse(body.color), parse(body.backgroundColor)), min: 4.5 };
     for (const fam of ["ok", "warn", "err", "info", "neutral"]) {
       const st = tok("--state-" + fam), on = tok("--state-" + fam + "-on"), tint = tok("--state-" + fam + "-tint");
-      out[fam + "-on-state"] = { r: cr(parse(on), parse(st)), min: 4.5 };
-      out[fam + "-state-on-tint"] = { r: cr(parse(st), parse(tint)), min: 4.5 };
+      // the designed text pair: the -on ink reads on its tint (contrast.json state.*.on-text-on-tint)
+      out[fam + "-on-tint"] = { r: cr(parse(on), parse(tint)), min: 4.5 };
+      // Condition-8 fallback (contrast.json mechanism): the hue is a UI element on its tint, not text
+      // (warn reads 3.35:1); the text reading color is the -on ink, asserted by -on-tint above.
+      out[fam + "-state-on-tint"] = { r: cr(parse(st), parse(tint)), min: 3 };
       out[fam + "-state-on-surface"] = { r: cr(parse(st), parse(tok("--surface"))), min: 3 };
       out[fam + "-state-on-bg"] = { r: cr(parse(st), parse(tok("--bg"))), min: 3 };
     }
@@ -801,7 +847,7 @@ test("[TC-11.5] the error state clears contrast AA in all modes (motion, reduced
     return {
       textOnBanner: cr(parse(cs.color), parse(cs.backgroundColor)),
       railOnPage: cr(parse(cs.borderLeftColor), parse(getComputedStyle(document.body).backgroundColor)),
-      declaredPair: cr(parse(root.getPropertyValue("--state-err-on").trim()), parse(root.getPropertyValue("--state-err").trim())),
+      declaredPair: cr(parse(root.getPropertyValue("--state-err-on").trim()), parse(root.getPropertyValue("--state-err-tint").trim())),
     };
   })()`;
   const check = async (label: string, opts: { reducedMotion?: "reduce" | "no-preference"; viewport?: { width: number; height: number } }): Promise<void> => {
@@ -817,7 +863,7 @@ test("[TC-11.5] the error state clears contrast AA in all modes (motion, reduced
     const measured = out ?? { textOnBanner: -1, railOnPage: -1, declaredPair: -1 };
     expect(measured.textOnBanner, `${label}: error banner text vs its tint`).toBeGreaterThanOrEqual(4.5);
     expect(measured.railOnPage, `${label}: error rail vs the page`).toBeGreaterThanOrEqual(3);
-    expect(measured.declaredPair, `${label}: --state-err / --state-err-on declared pair`).toBeGreaterThanOrEqual(4.5);
+    expect(measured.declaredPair, `${label}: --state-err-on text on --state-err-tint declared pair`).toBeGreaterThanOrEqual(4.5);
     // the fix copy is a visible TEXT node in every mode (ban-list: no icon-only signaling)
     await expect(page.locator(".error-banner").filter({ hasText: "Check that the API is reachable" })).toBeVisible();
     await ctx.close();

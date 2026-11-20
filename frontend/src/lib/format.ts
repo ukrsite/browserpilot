@@ -14,9 +14,12 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
   CANCELLED: "Cancelled",
 };
 
-export type Tone = "ok" | "warn" | "err" | "info" | "neutral";
+export type Tone = "ok" | "warn" | "err" | "info" | "neutral" | "proposed";
+// mistral-redesign S1: a newly proposed task reads violet (--state-proposed) — the model's draft
+// — and a running/verifying one azure; approval "approved" moves to azure too (ok/teal is
+// reserved for database-verified, the product's load-bearing distinction).
 export const STATUS_TONE: Record<TaskStatus, Tone> = {
-  PENDING: "info",
+  PENDING: "proposed",
   RUNNING: "info",
   AWAITING_APPROVAL: "warn",
   VERIFYING: "info",
@@ -27,7 +30,7 @@ export const STATUS_TONE: Record<TaskStatus, Tone> = {
 
 /** Approval-state → tone, single source for badge and card rail (design.md status rail). */
 export const APPROVAL_TONE: Record<string, Tone> = {
-  approved: "ok",
+  approved: "info",
   rejected: "err",
   expired: "neutral",
   cancelled: "neutral",

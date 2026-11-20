@@ -6,7 +6,7 @@ html, body { margin: 0; padding: 0; }
 body {
   background: var(--bg);
   color: var(--on-surface);
-  font: 13px/1.45 var(--font-sans);
+  font: var(--text-body)/var(--lh-base) var(--font-sans);
 }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
@@ -15,31 +15,36 @@ code, .mono {
   font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
-h1 { font-size: 16px; margin: 0 0 8px; font-weight: 600; }
-h2 { font-size: 14px; margin: 18px 0 6px; font-weight: 600; }
+/* Mistral editorial type ramp (supersedes the 16px/14px dense-console headings): page titles 32px
+   with negative tracking, section headings 24px. Sentence case everywhere — uppercase labels retired. */
+h1 { font-size: var(--text-title); letter-spacing: var(--tracking-title); margin: 0 0 var(--space-4); font-weight: 700; }
+h2 { font-size: var(--text-heading); margin: var(--section-gap-lg) 0 var(--space-2); font-weight: 600; }
 button {
   font: inherit;
-  background: var(--surface-raised);
+  background: transparent;
   color: var(--on-surface);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 4px 10px;
+  border: 1px solid var(--on-surface);
+  border-radius: 999px;
+  padding: var(--space-1) var(--space-4);
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out);
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
-button:hover { background: var(--border); }
+button:hover { background: var(--on-surface); color: var(--on-accent); }
+/* Primary = ink-filled pill; on hover it inverts to the hairline outline (mistral button law). */
+button[type="submit"] { background: var(--on-surface); color: var(--on-accent); border-color: transparent; }
+button[type="submit"]:hover { background: transparent; color: var(--on-surface); border-color: var(--on-surface); }
 button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-button:disabled { color: var(--on-surface-muted); cursor: default; }
+button:disabled { color: var(--on-surface-muted); border-color: var(--on-surface-muted); cursor: default; }
 input, textarea, select {
   font: inherit;
   color: var(--on-surface);
-  background: var(--surface-sunken);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 4px 6px;
+  background: var(--surface);
+  border: 1px solid var(--on-surface-muted);
+  border-radius: 8px;
+  padding: var(--space-1) var(--space-2);
   max-width: 100%;
 }
 label { color: var(--on-surface-muted); }
@@ -54,11 +59,13 @@ textarea { display: block; margin-top: var(--space-1); }
 /* Nav follows main in the DOM (tab order: skip link → content first, nav LAST — the FR-77
    invariant, kept from TC-23.1 (mvp) and characterized by ui-modernization TC-1.4), and is
    lifted visually above the content by flex `order` on this one nav rule. */
-.shell { max-width: 1200px; margin: 0 auto; padding: 0 16px 48px; display: flex; flex-direction: column; }
+/* main owns horizontal overflow so no table can widen the page past the viewport (TC-2.9 at 375). */
+main { overflow-x: auto; }
+.shell { max-width: 1200px; margin: 0 auto; padding: 0 var(--space-4) var(--space-8); display: flex; flex-direction: column; }
 .shell > .nav { order: -1; }
 .nav {
   display: flex; align-items: center; gap: 14px;
-  padding: 10px 0; margin-bottom: 14px;
+  padding: var(--space-3) 0; margin-bottom: var(--space-4);
   border-bottom: 1px solid var(--border);
 }
 .nav .spacer { flex: 1; }
@@ -71,27 +78,30 @@ textarea { display: block; margin-top: var(--space-1); }
 .nav nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 3px; }
 .skip-link {
   position: absolute; left: -9999px; top: 0;
-  background: var(--surface-raised); padding: 6px 10px; border-radius: 4px; z-index: 10;
+  background: var(--surface-raised); padding: 6px 10px; border-radius: 8px; z-index: 10;
 }
 .skip-link:focus { left: 8px; }
+/* Hairline bento panel: raised white on paper, one border, generous padding — and deliberately
+   no shadow; under the paper identity elevation belongs to overlays only. */
 .card {
   background: var(--surface); border: 1px solid var(--border);
-  border-radius: 6px; padding: 12px 14px; margin-bottom: 14px;
+  border-radius: 12px; padding: var(--space-5) var(--space-6); margin-bottom: var(--space-4);
+  box-shadow: none;
 }
 .muted { color: var(--on-surface-muted); }
 .label {
-  font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em;
-  color: var(--on-surface-muted); margin: 0 0 4px;
+  font-size: var(--text-body); color: var(--on-surface-muted); margin: 0 0 var(--space-1);
 }
-.stack > * + * { margin-top: 8px; }
-.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stack > * + * { margin-top: var(--space-2); }
+.row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .notice {
-  border: 1px solid var(--state-info); color: var(--on-surface);
-  background: var(--state-info-tint); border-radius: 4px; padding: 6px 10px;
+  border: 1px solid var(--border); color: var(--on-surface);
+  background: var(--state-info-tint); border-radius: 8px; padding: var(--space-2) var(--space-3);
 }
 .error-banner {
   border: 1px solid var(--state-err); background: var(--state-err-tint);
-  border-radius: 4px; padding: 6px 10px;
+  border-radius: 8px; padding: var(--space-2) var(--space-3);
+  color: var(--state-err-on);
   animation: banner-in var(--duration-slow) var(--ease-out);
 }
 @keyframes banner-in {
@@ -101,15 +111,15 @@ textarea { display: block; margin-top: var(--space-1); }
 
 /* ---- tables ---- */
 table.grid { border-collapse: collapse; width: 100%; }
-/* Chromium centers <caption> by default (-webkit-center); left-align it so an uppercase section
+/* Chromium centers <caption> by default (-webkit-center); left-align it so a section
    title never floats mid-page over a left-aligned column (S8a, TC-1.12). */
 caption { text-align: left; }
 table.grid th {
   text-align: left; font-weight: 600; color: var(--on-surface-muted);
-  font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;
-  padding: 4px 8px; border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border);
 }
-table.grid td { padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+table.grid td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
 table.grid td.mono { font-size: 12px; }
 .rail { border-left: var(--rail) solid var(--border); }
 .rail-ok { border-left-color: var(--state-ok); }
@@ -117,6 +127,7 @@ table.grid td.mono { font-size: 12px; }
 .rail-err { border-left-color: var(--state-err); }
 .rail-info { border-left-color: var(--state-info); }
 .rail-neutral { border-left-color: var(--state-neutral); }
+.rail-proposed { border-left-color: var(--state-proposed); }
 /* Status rail on table rows (design.md signature element). With border-collapse a <tr> cannot
    carry its own border, so the rail is painted on the first cell. */
 table.grid tbody tr.rail > td:first-child { border-left: var(--rail) solid var(--border); }
@@ -125,12 +136,14 @@ table.grid tbody tr.rail-warn > td:first-child { border-left-color: var(--state-
 table.grid tbody tr.rail-err > td:first-child { border-left-color: var(--state-err); }
 table.grid tbody tr.rail-info > td:first-child { border-left-color: var(--state-info); }
 table.grid tbody tr.rail-neutral > td:first-child { border-left-color: var(--state-neutral); }
+table.grid tbody tr.rail-proposed > td:first-child { border-left-color: var(--state-proposed); }
 
-/* ---- list surfaces (ui-modernization S1) ---- */
+/* ---- list surfaces (ui-modernization S1, retuned for the paper ground in mistral-redesign S1) ---- */
 /* Scroll container + sticky headers: the header row stays pinned while the body scrolls. With
    border-collapse a scrolled sticky th would lose its border, so the divider is repainted as an
-   inset shadow on the th itself (same token, same line). */
-.table-scroll { overflow: auto; max-height: 70vh; }
+   inset shadow on the th itself (same token, same line). The container itself now carries the
+   640px floor (TC-2.9): at narrow viewports the region scrolls, the page never widens. */
+.table-scroll { min-inline-size: 640px; overflow: auto; max-height: 70vh; }
 /* Below this width the pattern is declared to scroll, not squeeze: without a floor, narrow
    viewports shrink every column below its words' min-content and overflow-wrap:anywhere shreds
    them one syllable per line (Gate 8 MAJOR — approvals/audit/verification at 375). */
@@ -150,7 +163,7 @@ table.grid tbody tr.rail-neutral > td:first-child { border-left-color: var(--sta
    element itself. Pulse is a loading affordance, not data arrival (design.md motion rule). */
 .skeleton {
   display: block; width: 100%; min-height: 20px;
-  background: var(--surface-sunken); border: 1px solid var(--border); border-radius: 4px;
+  background: var(--surface-sunken); border: 1px solid var(--border); border-radius: 8px;
   animation: skeleton-pulse var(--duration-slow) var(--ease-in-out) infinite alternate;
 }
 @keyframes skeleton-pulse { from { opacity: 1; } to { opacity: 0.5; } }
@@ -161,24 +174,27 @@ table.grid tbody tr.rail-neutral > td:first-child { border-left-color: var(--sta
   min-height: calc(var(--space-8) * 5);
   background-image: repeating-linear-gradient(to bottom, transparent 0 25px, var(--border) 25px 26px);
 }
-.empty-state { padding: 16px 8px; color: var(--on-surface-muted); text-align: center; }
+.empty-state { padding: var(--space-4) var(--space-2); color: var(--on-surface-muted); text-align: center; }
 /* Error fingerprint: the status rail in the error state color, so a failed load reads as
    machine-state, never as an empty list. Composes with .error-banner. */
 .error-state { border-left: var(--rail) solid var(--state-err); }
 
 /* ---- badges & chips ---- */
+/* Pill badges on the family tint; text uses the family's -on ink (Condition-8: the hue itself
+   sits below 4.5 as text on its tint, the ink partner carries the reading color). */
 .badge {
-  display: inline-block; border-radius: 999px; padding: 1px 8px;
-  font-size: 12px; white-space: nowrap;
+  display: inline-block; border-radius: 999px; padding: 1px var(--space-2);
+  font-size: 13px; white-space: nowrap; font-weight: 600;
 }
-.badge-ok { background: var(--state-ok-tint); color: var(--state-ok); }
-.badge-warn { background: var(--state-warn-tint); color: var(--state-warn); }
-.badge-err { background: var(--state-err-tint); color: var(--state-err); }
-.badge-info { background: var(--state-info-tint); color: var(--state-info); }
-.badge-neutral { background: var(--state-neutral-tint); color: var(--state-neutral); }
+.badge-ok { background: var(--state-ok-tint); color: var(--state-ok-on); }
+.badge-warn { background: var(--state-warn-tint); color: var(--state-warn-on); }
+.badge-err { background: var(--state-err-tint); color: var(--state-err-on); }
+.badge-info { background: var(--state-info-tint); color: var(--state-info-on); }
+.badge-neutral { background: var(--state-neutral-tint); color: var(--state-neutral-on); }
+.badge-proposed { background: var(--state-proposed-tint); color: var(--state-proposed-on); }
 .chip {
   display: inline-block; background: var(--surface-raised);
-  border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; font-size: 12px;
+  border: 1px solid var(--border); border-radius: 8px; padding: 1px var(--space-2); font-size: 12px;
 }
 .chip.secret { border-style: dashed; color: var(--on-surface-muted); }
 /* Key/value chip separator (Gate 8 finding 2): the audit PayloadView pairs read as glued text
@@ -187,43 +203,44 @@ table.grid tbody tr.rail-neutral > td:first-child { border-left-color: var(--sta
 .chip code + span::before { content: ": "; }
 .hash-strip {
   display: block; background: var(--surface-sunken); border: 1px solid var(--border);
-  border-radius: 4px; padding: 4px 8px; font-size: 12px; overflow-wrap: anywhere;
+  border-radius: 8px; padding: var(--space-1) var(--space-2); font-size: 12px; overflow-wrap: anywhere;
 }
 
 /* ---- approval card specifics ---- */
 tr.param-check td { font-family: var(--font-mono); font-size: 12px; }
 tr.param-check.mismatch td { background: var(--state-err-tint); }
 tr.param-check.mismatch td:nth-child(3) { color: var(--state-err); }
-.countdown { color: var(--state-warn); font-variant-numeric: tabular-nums; }
+.countdown { color: var(--state-warn-on); font-variant-numeric: tabular-nums; }
 
 /* ---- step timeline ---- */
 ul.step-list { list-style: none; margin: 0; padding: 0; }
 /* No background transition: polling updates apply instantly (design.md — nothing animates data
    arrival), and the .invalid highlight must be loud the moment it lands, not eased in. */
 ul.step-list > li {
-  border-left: var(--rail) solid var(--state-info);
-  background: var(--surface); border-radius: 0 4px 4px 0;
-  padding: 6px 10px; margin-bottom: 6px;
+  border-left: var(--rail) solid var(--state-proposed);
+  background: var(--surface); border-radius: 0 8px 8px 0;
+  padding: var(--space-2) var(--space-3); margin-bottom: var(--space-2);
 }
 ul.step-list > li.rail-neutral { border-left-color: var(--state-neutral); }
 ul.step-list > li.rail-ok { border-left-color: var(--state-ok); }
 ul.step-list > li.rail-warn { border-left-color: var(--state-warn); }
 ul.step-list > li.rail-err { border-left-color: var(--state-err); }
+ul.step-list > li.rail-proposed { border-left-color: var(--state-proposed); }
 ul.step-list > li.invalid { background: var(--state-err-tint); }
 ul.step-list > li p { margin: 2px 0; }
 
 /* ---- polling / announcements ---- */
-.poll-status { font-size: 12px; color: var(--on-surface-muted); }
+.poll-status { font-size: 13px; color: var(--on-surface-muted); }
 .poll-status.live::before { content: "● "; color: var(--state-ok); }
 .poll-status.reconnecting::before { content: "● "; color: var(--state-warn); }
-.live-region { font-size: 13px; }
+.live-region { font-size: var(--text-body); }
 
 /* ---- whitespace markers (verification expected/actual) ---- */
 .ws-marker { color: var(--on-surface-muted); font-weight: 700; }
 
 /* ---- report checks ---- */
 tr.check-row td { font-family: var(--font-mono); font-size: 12px; }
-.attempt-list { margin: 4px 0 0; padding-left: 16px; }
+.attempt-list { margin: var(--space-1) 0 0; padding-left: var(--space-4); }
 
 /* ---- touch targets (Gate 8 finding 5) ---- */
 /* 44px floor for coarse pointers only — fine-pointer captures and desktop layout are untouched. */

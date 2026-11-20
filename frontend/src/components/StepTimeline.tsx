@@ -73,5 +73,6 @@ function stepTone(state: string): string {
   if (state === "executed" || state === "done" || state === "complete" || state === "succeeded") return "rail-ok";
   if (state === "failed" || state === "error") return "rail-err";
   if (state === "awaiting_approval") return "rail-warn";
+  if (state === "proposed") return "rail-proposed";
   return "rail-info";
 }

@@ -124,12 +124,17 @@ test("[TC-1.4] tab order is skip link → content → nav last; identical struct
     const a = document.activeElement;
     if (!a) throw new Error("no focused element");
     const s = getComputedStyle(a);
-    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+    // the token resolved to its browser serialization (oklch after mistral S1), same form as outlineColor
+    const probe = document.createElement("span");
+    probe.style.color = "var(--accent)";
+    document.body.appendChild(probe);
+    const accent = getComputedStyle(probe).color;
+    probe.remove();
     return { width: s.outlineWidth, style: s.outlineStyle, color: s.outlineColor, accent };
   });
   expect(ring.width).toBe("2px");
   expect(ring.style).toBe("solid");
-  expect(ring.color).toBe(`rgb(${parseInt(ring.accent.slice(1, 3), 16)}, ${parseInt(ring.accent.slice(3, 5), 16)}, ${parseInt(ring.accent.slice(5, 7), 16)})`);
+  expect(ring.color, "focus ring must paint the --accent token").toBe(ring.accent);
 
   // The TC-23.1 (mvp) outcome itself: from the top of the page, skip link → row link → Enter opens
   // the detail (reset focus with a fresh load; the walk above ended on the nav).

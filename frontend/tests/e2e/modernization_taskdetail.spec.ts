@@ -45,25 +45,54 @@ function expectZeroDiff(files: string[]): void {
  *  presentation carrying the meaning). */
 async function chromaticAudit(page: import("@playwright/test").Page): Promise<{ offenders: string[]; errUsed: boolean }> {
   return page.evaluate(() => {
-    const toRgb = (hex: string): string => {
-      const h = hex.trim().replace("#", "");
-      const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16);
-      return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
+    // Browser-probe serialization: resolve a token by painting it onto a throwaway span and
+    // reading the computed rgb — exact browser-vs-browser equality with zero node-side color
+    // math, and independent of the declaration SYNTAX (hex today, oklch after mistral S1).
+    // (declared characterization: green in both identity worlds by construction)
+    const probe = (cssColor: string): string => {
+      const s = document.createElement("span");
+      s.style.color = cssColor;
+      s.textContent = "probe";
+      document.body.appendChild(s);
+      const rgb = getComputedStyle(s).color;
+      s.remove();
+      return rgb;
     };
-    const root = getComputedStyle(document.documentElement);
     const allow = new Set(
       ["--accent", "--on-accent"]
-        .concat(["ok", "warn", "err", "info", "neutral"].flatMap((s) => [`--state-${s}`, `--state-${s}-on`, `--state-${s}-tint`]))
-        .map((v) => toRgb(root.getPropertyValue(v))),
+        .concat(["ok", "warn", "err", "info", "neutral", "violet", "proposed"].flatMap((s) => [`--state-${s}`, `--state-${s}-on`, `--state-${s}-tint`]))
+        .map((v) => probe(`var(${v})`)),
     );
-    const chroma = (m: RegExpMatchArray | null): number | null => {
+    // channels 0-255 for rgb()/rgba(), and for oklch() (Chromium keeps the token form in computed
+    // style, so the oklch is converted here — OKLab -> linear sRGB -> sRGB — before the chroma test)
+    const toRgb = (v: string): number[] | null => {
+      const m = v.match(/rgba?\((\d+), (\d+), (\d+)/);
+      if (m) return [Number(m[1]), Number(m[2]), Number(m[3])];
+      const o = v.match(/^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)/);
+      if (!o) return null;
+      const L = parseFloat(o[1]) / (o[2] ? 100 : 1), C = parseFloat(o[3]), H = (parseFloat(o[4]) * Math.PI) / 180;
+      const a = C * Math.cos(H), b = C * Math.sin(H);
+      const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+      const mm = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+      const s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3;
+      const enc = (x: number): number => {
+        const y = Math.min(1, Math.max(0, x));
+        return 255 * (y <= 0.0031308 ? 12.92 * y : 1.055 * Math.pow(y, 1 / 2.4) - 0.055);
+      };
+      return [
+        enc(4.0767416621 * l - 3.3077115913 * mm + 0.2309699292 * s),
+        enc(-1.2684380046 * l + 2.6097574011 * mm - 0.3413193965 * s),
+        enc(-0.0041960863 * l - 0.7034186147 * mm + 1.7076147010 * s),
+      ];
+    };
+    const chroma = (m: number[] | null): number | null => {
       if (!m) return null;
-      const [r, g, b] = [Number(m[1]), Number(m[2]), Number(m[3])];
-      return Math.max(r, g, b) - Math.min(r, g, b);
+      return Math.max(m[0], m[1], m[2]) - Math.min(m[0], m[1], m[2]);
     };
     const offenders: string[] = [];
     let errUsed = false;
-    const errRgb = toRgb(root.getPropertyValue("--state-err"));
+    // the error presentation is the err family: the token, its -on ink (text) and its -tint wash
+    const errFam = new Set([probe("var(--state-err)"), probe("var(--state-err-on)"), probe("var(--state-err-tint)")]);
     for (const el of Array.from(document.querySelectorAll("main, main *"))) {
       const cs = getComputedStyle(el);
       if (cs.display === "none" || cs.visibility === "hidden") continue;
@@ -71,11 +100,10 @@ async function chromaticAudit(page: import("@playwright/test").Page): Promise<{ 
         if (prop === "borderLeftColor" && parseFloat(cs.borderLeftWidth) === 0) continue;
         const value = cs[prop];
         if (prop === "backgroundColor" && (value === "rgba(0, 0, 0, 0)" || value === "transparent")) continue;
-        const c = chroma(value.match(/rgba?\((\d+), (\d+), (\d+)/));
+        const c = chroma(toRgb(value));
         if (c !== null && c > 24) {
-          const rgb = value.match(/rgb\((\d+), (\d+), (\d+)\)/)?.[0] ?? value;
-          if (!allow.has(rgb)) offenders.push(`${el.tagName.toLowerCase()}.${el.className} ${prop}=${value}`);
-          if (rgb === errRgb || value === errRgb) errUsed = true;
+          if (!allow.has(value)) offenders.push(`${el.tagName.toLowerCase()}.${el.className} ${prop}=${value}`);
+          if (errFam.has(value)) errUsed = true;
         }
       }
     }
@@ -167,9 +195,10 @@ test("[TC-3.3] the StepTimeline DOM contract survives: action chips, validation 
   await page.goto(`${UI_URL}/tasks/${all.PENDING}`, { waitUntil: "domcontentloaded" });
   await expect(page.locator('[data-testid="queue-pos"]').first()).toBeVisible();
   await expect(page.getByText("Parked pending row.")).toBeVisible();
-  // new rhythm from the declared scale: 16px page title, 14px section heading
-  await expect(page.getByRole("heading", { level: 1 }).first()).toHaveCSS("font-size", "16px");
-  await expect(page.getByRole("heading", { name: "Steps" })).toHaveCSS("font-size", "14px");
+  // mistral type scale (--text-title/--text-heading): page title 32px, section heading 24px.
+  // RED at base: graphite declares 16px/14px.
+  await expect(page.getByRole("heading", { level: 1 }).first()).toHaveCSS("font-size", "32px");
+  await expect(page.getByRole("heading", { name: "Steps" })).toHaveCSS("font-size", "24px");
 });
 
 test("[TC-3.4] mvp TC-19.10 FR-48 presentation re-asserted on the modernized surfaces; strict-monochrome holds (chroma only in state tokens); task_list.spec.ts zero-diff", async ({ page }) => {
@@ -203,7 +232,18 @@ test("[TC-3.4] mvp TC-19.10 FR-48 presentation re-asserted on the modernized sur
   const { offenders, errUsed } = await chromaticAudit(page);
   expect(offenders, "chromatic colors outside the declared tokens").toEqual([]);
   expect(errUsed, "the error highlight must render in the state-err token").toBe(true);
-  await expect(page.locator(".chip.badge-err").first()).toHaveCSS("color", "rgb(240, 113, 107)");
+  // (re-anchored from the graphite hex literal rgb(240,113,107) to a browser probe of the token:
+  // declared characterization — green in both identity worlds; the identity assertions live in
+  // mistral_identity.spec.ts, this leg only proves badge-err paints with --state-err)
+  const errRgb = await page.evaluate(() => {
+    const s = document.createElement("span");
+    s.style.color = "var(--state-err-on)"; // the badge-err chip paints its -on ink (globals.css)
+    document.body.appendChild(s);
+    const rgb = getComputedStyle(s).color;
+    s.remove();
+    return rgb;
+  });
+  await expect(page.locator(".chip.badge-err").first()).toHaveCSS("color", errRgb);
   expectZeroDiff(["frontend/tests/e2e/task_list.spec.ts"]);
 });
 
@@ -217,7 +257,8 @@ test("[TC-3.5] a PENDING task shows the extracting-indication header facts (Pend
   await page.goto(`${UI_URL}/tasks/${ids.PENDING}`, { waitUntil: "domcontentloaded" });
   const badge = page.locator("h1 .badge").first();
   await expect(badge).toHaveText("Pending");
-  await expect(badge).toHaveClass(/badge-info/);
+  // pending is the proposed (violet) state in the mistral identity — same map TC-2.4 asserts on rails
+  await expect(badge).toHaveClass(/badge-proposed/);
   await expect(page.locator('[data-testid="queue-pos"]').first()).toHaveText(/#\d+/);
   await expect(page.getByText("Parked pending row.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Steps" })).toBeVisible();

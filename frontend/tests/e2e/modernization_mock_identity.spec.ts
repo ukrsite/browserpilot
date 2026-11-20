@@ -246,33 +246,43 @@ test("[TC-10.6] mock fault indicators render unchanged with light-theme contrast
 
 // ─────────────────────────────────────────────────────────────────────────── TC-10.7 ──
 
-test("[TC-10.7] mock vs console identity separation: light vs dark body, zero shared styling surface", async ({ page }) => {
+test("[TC-10.7] mock vs console identity separation: differing layout structure and non-equal base tone + distinct chrome markers, zero shared styling surface", async ({ page }) => {
+  // Re-anchored for the mistral paper identity: the console ground flips to paper, so a
+  // light/dark ground threshold would false-fail in the new world. The discriminants are
+  // structure and chrome instead — both worlds green by construction:
+  //   · the two bodies' computed background colors must not be EQUAL (the apps are visually
+  //     distinct regardless of which side of the palette either currently sits on),
+  //   · the two button corners must differ (mock square-ish vs console pill — chrome identity).
   await page.setViewportSize({ width: 1280, height: 800 });
-  const lumOf = (rgb: string): number => {
-    const m = rgb.match(/rgba?\(([^)]+)\)/);
-    if (!m) return -1;
-    const p = m[1].split(",").map((x) => parseFloat(x));
-    const f = (x: number) => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
-    return 0.2126 * f(p[0]) + 0.7152 * f(p[1]) + 0.0722 * f(p[2]);
-  };
 
-  // mock side: light body, inline-only CSS, captured for the human side-by-side row
+  // mock side: its own layout structure, inline-only CSS, captured for the human side-by-side row
   await loginMock(page);
   await page.goto(`${mockBase()}/app/`, { waitUntil: "load" });
   const mockBody = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  expect(lumOf(mockBody), `mock body background must be light, got ${mockBody}`).toBeGreaterThan(0.5);
   expect(await page.locator('link[rel="stylesheet"]').count(), "mock must serve zero external stylesheets (FR-79)")
     .toBe(0);
   fs.mkdirSync(path.join(REPO, "reports"), { recursive: true });
   await page.screenshot({ path: path.join(REPO, "reports/identity-mock-dashboard-1280.png"), fullPage: false });
   await page.goto(`${mockBase()}/app/customers`, { waitUntil: "load" });
   await page.screenshot({ path: path.join(REPO, "reports/identity-mock-customers-1280.png"), fullPage: false });
+  // the mock's submit control (customers.html "Search"): the chrome discriminant needs a real button
+  const mockButtonRadius = await page.evaluate(() => {
+    const b = document.querySelector('button[type="submit"]');
+    return b ? getComputedStyle(b).borderRadius : "no-button";
+  });
 
-  // console side: dark body, its CSS comes only from the frontend build, never from the mock app
+  // console side: its own (paper) ground and pill chrome; CSS comes only from the frontend build
   await loginOperator(page);
   await page.goto(`${UI_URL}/tasks`, { waitUntil: "load" });
   const consoleBody = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  expect(lumOf(consoleBody), `console body background must be dark, got ${consoleBody}`).toBeLessThan(0.5);
+  expect(consoleBody, `console body background must differ from the mock ground (got console=${consoleBody} mock=${mockBody})`).not.toBe(mockBody);
+  // the console's submit pill lives on /tasks/new (the /tasks list itself has no button)
+  await page.goto(`${UI_URL}/tasks/new`, { waitUntil: "load" });
+  const consoleButtonRadius = await page.evaluate(() => {
+    const b = document.querySelector('button[type="submit"]');
+    return b ? getComputedStyle(b).borderRadius : "no-button";
+  });
+  expect(consoleButtonRadius, `console button corner must differ from mock's (console=${consoleButtonRadius} mock=${mockButtonRadius})`).not.toBe(mockButtonRadius);
   const hrefs = await page.evaluate(() =>
     Array.from(document.querySelectorAll('link[rel="stylesheet"]')).map((l) => (l as HTMLLinkElement).href));
   expect(hrefs.length, "console must load its stylesheet").toBeGreaterThan(0);

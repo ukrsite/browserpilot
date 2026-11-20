@@ -69,16 +69,19 @@ test("[TC-1.12] /tasks caption is left-aligned with the table at console and nar
   }
 });
 
-test("[TC-1.12] the DOM stays frozen — Nav.tsx and tasks/page.tsx carry no working-tree change", async () => {
+test("[TC-1.12] the DOM stays frozen — the zero-edit components carry no working-tree change", async () => {
   // Amendment scope (2026-11-11): console polish is CSS-only. This leg passes at red too — it is a
   // guard leg proving the fix never needs a DOM edit, not a new behavior (declared characterization).
-  for (const file of ["frontend/src/components/Nav.tsx", "frontend/src/app/tasks/page.tsx"]) {
+  // mistral-redesign S1 structural edit (plan D-5): the pin list retargets from Nav.tsx +
+  // tasks/page.tsx (which mistral S2 legitimately edits) to StatusBadge.tsx + ValueCell.tsx — the
+  // components mistral keeps at zero edit, so the frozen-DOM guard keeps guarding something.
+  for (const file of ["frontend/src/components/StatusBadge.tsx", "frontend/src/components/ValueCell.tsx"]) {
     let status = 0;
     try {
       execFileSync("git", ["diff", "--exit-code", "--", file], { cwd: REPO, stdio: "pipe" });
     } catch (err) {
       status = (err as { status?: number }).status ?? -1;
     }
-    expect(status, `${file} must be untouched — Slice 8a is CSS-only`).toBe(0);
+    expect(status, `${file} must be untouched — polish is CSS-only and mistral-redesign keeps this component at zero edit`).toBe(0);
   }
 });

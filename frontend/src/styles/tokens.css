@@ -1,37 +1,55 @@
 /* BrowserPilot console design tokens (.claude/rules/design.md source of truth).
-   Functional monochrome: near-colorless surfaces; color is reserved for state and diff. */
+   Mistral paper identity (supersedes the graphite monochrome): warm off-white ground,
+   white raised surfaces, near-black ink; color is reserved for state — six oklch hues only. */
 :root {
   /* font stacks (declared once here) */
   --font-sans: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  /* surfaces and text — strict monochrome */
-  --bg: #0f1115;
-  --surface: #171a20;
-  --surface-raised: #1e222a;
-  --surface-sunken: #0b0d10;
-  --on-surface: #e8eaee;
-  --on-surface-muted: #9aa1ad;
-  --border: #2a2f3a;
-  --accent: #7fb3ff;
-  --on-accent: #0b1220;
+  /* editorial type scale (mistral density) — declared once here */
+  --text-title: 32px;
+  --text-heading: 24px;
+  --text-body: 16px;
+  --tracking-title: -0.02em;
 
-  /* state colors, each with foreground partner + tint background */
-  --state-ok: #4ecb8b;
-  --state-ok-on: #06281a;
-  --state-ok-tint: #123326;
-  --state-warn: #e8b13d;
-  --state-warn-on: #2b1f06;
-  --state-warn-tint: #3a2d10;
-  --state-err: #f0716b;
-  --state-err-on: #300d0b;
-  --state-err-tint: #3c1714;
-  --state-info: #6fb6e8;
-  --state-info-on: #0a2233;
-  --state-info-tint: #122c40;
-  --state-neutral: #9aa1ad;
-  --state-neutral-on: #14161a;
-  --state-neutral-tint: #22262e;
+  /* surfaces and text — paper ground, flat (elevation is overlay-only) */
+  --bg: oklch(0.982 0.005 85);
+  --surface: oklch(1 0 0);
+  --surface-raised: oklch(1 0 0);
+  --surface-sunken: oklch(0.965 0.004 85);
+  --on-surface: oklch(0.16 0.008 85);
+  --on-surface-muted: oklch(0.16 0.008 85 / 0.62);
+  --on-surface-faint: oklch(0.58 0.005 85);
+  --border: oklch(0 0 0 / 0.08);
+  --accent: oklch(0.16 0.008 85);
+  --on-accent: oklch(0.99 0.003 85);
+
+  /* state colors — the six Signal-room hues are the only chromatic color in the product.
+     Role law: verified=teal, waiting=amber, failed=coral, approved=azure, neutral=slate,
+     proposed=violet (the sixth family; --state-proposed* alias to it below). */
+  --state-ok: oklch(0.45 0.1 175);
+  --state-ok-on: oklch(0.18 0.02 175);
+  --state-ok-tint: oklch(0.96 0.015 175);
+  --state-warn: oklch(0.6 0.13 80);
+  --state-warn-on: oklch(0.18 0.03 80);
+  --state-warn-tint: oklch(0.94 0.045 80);
+  --state-err: oklch(0.5 0.19 25);
+  --state-err-on: oklch(0.18 0.03 25);
+  --state-err-tint: oklch(0.95 0.03 25);
+  --state-info: oklch(0.5 0.12 240);
+  --state-info-on: oklch(0.18 0.03 240);
+  --state-info-tint: oklch(0.955 0.025 240);
+  --state-neutral: oklch(0.58 0.004 260);
+  --state-neutral-on: oklch(0.2 0.01 260);
+  --state-neutral-tint: oklch(0.955 0.005 260);
+  --state-violet: oklch(0.48 0.16 295);
+  --state-violet-on: oklch(0.18 0.04 295);
+  --state-violet-tint: oklch(0.94 0.06 310);
+
+  /* role aliases — proposed IS violet; every existing var() call-site stays valid */
+  --state-proposed: var(--state-violet);
+  --state-proposed-on: var(--state-violet-on);
+  --state-proposed-tint: var(--state-violet-tint);
 
   /* motion scale */
   --duration-fast: 120ms;
@@ -43,7 +61,7 @@
   /* status rail width (signature element) */
   --rail: 3px;
 
-  /* spacing scale (ui-modernization S2) — 4px rhythm, dense console */
+  /* spacing scale (ui-modernization S2) — 4px rhythm; mistral bands read generous */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -53,7 +71,7 @@
   --space-7: 32px;
   --space-8: 48px;
 
-  /* line-height (12–18px type band; body base is 1.45) */
+  /* line-height */
   --lh-tight: 1.2;
   --lh-snug: 1.35;
   --lh-base: 1.45;
@@ -64,7 +82,7 @@
   --section-gap-md: 14px;
   --section-gap-lg: 24px;
 
-  /* elevation — monochrome-safe: neutral black-alpha shadows, no new color */
-  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --elev-2: 0 6px 16px rgba(0, 0, 0, 0.36);
+  /* elevation — kept, overlay-only under the paper identity; neutral ink-alpha shadows */
+  --elev-1: 0 1px 2px oklch(0 0 0 / 0.1);
+  --elev-2: 0 6px 16px oklch(0 0 0 / 0.16);
 }
