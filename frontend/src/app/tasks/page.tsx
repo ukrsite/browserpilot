@@ -107,7 +107,7 @@ export default function TasksPage(): ReactNode {
             {tasks.length === 0 ? (
               <tr>
                 <td colSpan={7} className="muted">
-                  No tasks yet.
+                  <div className="empty-state">No tasks yet.</div>
                 </td>
               </tr>
             ) : null}

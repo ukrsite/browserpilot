@@ -135,8 +135,9 @@ export default function TaskDetailPage(): ReactNode {
     );
   }
 
+  // the detail is one flat hairline card; a failed/interrupted task carries the 3px coral state rail
   return (
-    <div className="stack">
+    <div className={task.failure_reason ? "stack card rail rail-err" : "stack card"}>
       <h1 className="row">
         <StatusBadge status={task.status} />
         <span className="muted">Task {task.id.slice(0, 8)}</span>
