@@ -51,6 +51,13 @@ button[aria-expanded] { transition-duration: var(--duration-base); }
 header.nav nav a[aria-current="page"] { border-radius: 999px; padding: var(--space-1) var(--space-3); }
 /* login CTA (mistral S4): the ink-filled submit pill is a 40px touch target */
 button.cta { min-height: 40px; }
+/* audit + verification surfaces (mistral S5) — page-level only; VerificationReportView stays zero-diff */
+table.audit-table .chip > span { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+p.notice.pending-panel { border-radius: 12px; }
+tr.check-row > td:first-child { border-left: var(--rail) solid var(--state-ok); }
+tr.check-row:has(.badge-err) > td:first-child { border-left-color: var(--state-err); }
+tr.check-row:has(.badge-err) > td { background: var(--state-err-tint); }
+.error-banner[data-testid="safety-banner"] { border-left: var(--rail) solid var(--state-err); }
 input, textarea, select {
   font: inherit;
   color: var(--on-surface);

@@ -113,7 +113,7 @@ export default function VerificationPage(): ReactNode {
       ) : null}
       {state === "ready" && report ? <VerificationReportView report={report} /> : null}
       {state === "pending" ? (
-        <p data-testid="report-verdict" className="notice">
+        <p data-testid="report-verdict" className="notice pending-panel">
           Verification pending — the verifier has not completed its checks yet.
         </p>
       ) : null}

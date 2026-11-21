@@ -92,7 +92,7 @@ function Trail(): ReactNode {
       </p>
       <p className="row">
         <label htmlFor="event-type">Event type</label>{" "}
-        <select id="event-type" defaultValue={eventType} onChange={(e) => navigate(e.target.value)}>
+        <select id="event-type" className="filter-pill" defaultValue={eventType} onChange={(e) => navigate(e.target.value)}>
           <option value="">All events</option>
           {options.map((t) => (
             <option key={t} value={t}>
