@@ -48,7 +48,7 @@ export default function LoginPage(): ReactNode {
 
   return (
     <div className="stack">
-      <h1>BrowserPilot console</h1>
+      <h1 className="hero">BrowserPilot console</h1>
       {expired ? (
         <p className="notice">Your session expired. Please log in again.</p>
       ) : null}
@@ -71,7 +71,7 @@ export default function LoginPage(): ReactNode {
           </p>
         ) : null}
         <p>
-          <button type="submit" disabled={busy}>
+          <button type="submit" className="cta" disabled={busy}>
             Log in
           </button>
         </p>
