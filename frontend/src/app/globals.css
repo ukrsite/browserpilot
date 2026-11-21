@@ -58,6 +58,12 @@ tr.check-row > td:first-child { border-left: var(--rail) solid var(--state-ok); 
 tr.check-row:has(.badge-err) > td:first-child { border-left-color: var(--state-err); }
 tr.check-row:has(.badge-err) > td { background: var(--state-err-tint); }
 .error-banner[data-testid="safety-banner"] { border-left: var(--rail) solid var(--state-err); }
+/* view-transition route fade (mistral S7): one orchestrated motion, token-timed (<= --duration-slow),
+   off under prefers-reduced-motion. Route changes only — never on polling updates. */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--duration-base); }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+}
 input, textarea, select {
   font: inherit;
   color: var(--on-surface);
