@@ -7,11 +7,11 @@
   <style>
     :root {
       color-scheme: light;
-      --bg: #eef1f4; --card: #ffffff; --ink: #17222e; --muted: #5a6a78;
-      --line: #dbe2e9; --line-soft: #e8edf2; --hover-line: #c3ccd6;
-      --brand: #0b7c6f; --brand-ink: #075c52; --brand-tint: #e6f2f0; --brand-row: #f5faf9;
-      --danger: #b42318; --danger-line: #e8b4b0; --danger-tint: #fdf3f2;
-      --radius: 10px; --shadow: 0 1px 2px rgba(23, 34, 46, .06);
+      --bg: #f7f2e8; --card: #fffcf5; --ink: #2b2620; --muted: #6b6256;
+      --line: #e4dccd; --line-soft: #efe9dc; --hover-line: #cbbfa9;
+      --brand: #7a4a1f; --brand-ink: #5c3814; --brand-tint: #f1e4cf; --brand-row: #faf4ea;
+      --danger: #a33a2b; --danger-line: #e6b8a9; --danger-tint: #fbeeea;
+      --radius: 10px; --shadow: 0 1px 2px rgba(43, 38, 32, .06);
     }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--ink); font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: .9375rem; line-height: 1.55; }
@@ -27,7 +27,7 @@
     a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, header a:focus-visible, nav.pager a:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
     table { width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); border-collapse: separate; border-spacing: 0; }
     th, td { border: 0; border-bottom: 1px solid var(--line-soft); text-align: left; padding: .625rem .875rem; }
-    th { font-size: .8125rem; font-weight: 600; color: var(--muted); background: #f7f9fb; border-bottom: 1px solid var(--line); }
+    th { font-size: .8125rem; font-weight: 600; color: var(--muted); background: #f3ecdd; border-bottom: 1px solid var(--line); }
     td { font-variant-numeric: tabular-nums; }
     tbody tr { transition: background-color 120ms ease; }
     tbody tr:hover td { background: var(--brand-row); }
@@ -37,14 +37,14 @@
     input:hover, select:hover { border-color: var(--hover-line); }
     input:focus-visible, select:focus-visible { border-color: var(--brand); }
     select { padding: .5rem .625rem; max-width: 100%; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
-    button { display: block; width: max-content; margin-top: 1rem; padding: .5rem 1rem; font: inherit; font-weight: 550; color: #fff; background: var(--brand); border: 1px solid var(--brand); border-radius: 8px; cursor: pointer; transition: background-color 140ms ease, transform 120ms ease; }
+    button { display: block; width: max-content; margin-top: 1rem; padding: .5rem 1rem; font: inherit; font-weight: 550; color: #fffdf8; background: var(--brand); border: 1px solid var(--brand); border-radius: 8px; cursor: pointer; transition: background-color 140ms ease, transform 120ms ease; }
     form[role=search] button { margin-top: 0; }
     button:hover { background: var(--brand-ink); }
     button:active { transform: translateY(1px); }
     .alert { background: var(--danger-tint); border: 1px solid var(--danger-line); color: var(--danger); padding: .625rem .875rem; margin: 1rem 0; border-radius: 8px; }
     .field-error { color: var(--danger); font-size: .8125rem; margin-top: .375rem; }
-    .note { background: var(--brand-tint); border: 1px solid var(--line); color: #235048; padding: .625rem .875rem; margin: 0 0 1rem; border-radius: 8px; }
-    .captcha { background: #f2f4f6; border: 1px dashed #b9c2cc; border-radius: var(--radius); padding: 1rem; margin: 0 0 1rem; color: var(--muted); text-align: center; }
+    .note { background: var(--brand-tint); border: 1px solid var(--line); color: #5c3814; padding: .625rem .875rem; margin: 0 0 1rem; border-radius: 8px; }
+    .captcha { background: #f3ecdd; border: 1px dashed #c9bca5; border-radius: var(--radius); padding: 1rem; margin: 0 0 1rem; color: var(--muted); text-align: center; }
     .captcha p { margin: 0; }
     form[role=search] { display: flex; align-items: flex-end; gap: .75rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
     form[role=search] label { margin-top: 0; }
