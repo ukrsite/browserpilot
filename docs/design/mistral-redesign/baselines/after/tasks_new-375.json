@@ -1,0 +1,33 @@
+{
+  "slug": "tasks_new",
+  "set": "after",
+  "width": 375,
+  "url": "http://127.0.0.1:63682/tasks/new",
+  "title": "BrowserPilot console",
+  "from_base_code": false,
+  "styles": {
+    "body": {
+      "backgroundColor": "oklch(0.982 0.005 85)",
+      "color": "oklch(0.16 0.008 85)",
+      "fontFamily": "-apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "fontSize": "16px",
+      "position": "static"
+    },
+    "th": null,
+    "h1": {
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "color": "oklch(0.16 0.008 85)",
+      "fontFamily": "-apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "fontSize": "32px",
+      "position": "static"
+    },
+    "visibleTables": 0,
+    "documentScrollWidth": 375,
+    "viewportWidth": 375
+  },
+  "text": "New task\n\nTask request\n\nTarget profile \nMock business app\nParked (UI seed)\nParked 2 (UI seed)\n\nStart task\n\nTasks\nNew task\nApprovals\nAudit\nLog out\nolivia\noperator",
+  "axe": {
+    "error": null,
+    "violations": []
+  }
+}

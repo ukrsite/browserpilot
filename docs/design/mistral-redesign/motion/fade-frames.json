@@ -1,0 +1,7 @@
+{
+  "route": "/tasks -> /approvals",
+  "playbackRate": 0.1,
+  "frames": 8,
+  "transitions": 1,
+  "maxConcurrentTransitions": 1
+}

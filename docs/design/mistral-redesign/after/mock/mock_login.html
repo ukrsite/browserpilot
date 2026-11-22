@@ -1,0 +1,96 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f7f2e8; --card: #fffcf5; --ink: #2b2620; --muted: #6b6256;
+      --line: #e4dccd; --line-soft: #efe9dc; --hover-line: #cbbfa9;
+      --brand: #7a4a1f; --brand-ink: #5c3814; --brand-tint: #f1e4cf; --brand-row: #faf4ea;
+      --danger: #a33a2b; --danger-line: #e6b8a9; --danger-tint: #fbeeea;
+      --radius: 10px; --shadow: 0 1px 2px rgba(43, 38, 32, .06);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: .9375rem; line-height: 1.55; }
+    header { background: var(--card); border-bottom: 1px solid var(--line); color: var(--ink); min-height: 3.25rem; padding: .375rem 1.25rem; display: flex; gap: .25rem; align-items: center; flex-wrap: wrap; }
+    header strong { color: var(--brand-ink); font-size: 1rem; letter-spacing: -.01em; margin-right: .75rem; }
+    header a { color: var(--muted); text-decoration: none; font-weight: 550; font-size: .875rem; padding: .375rem .75rem; border-radius: 8px; transition: background-color 140ms ease, color 140ms ease; }
+    header a:hover { color: var(--ink); background: var(--brand-tint); }
+    main { max-width: 60rem; margin: 1.75rem auto 3rem; padding: 0 1.25rem; }
+    h1 { font-size: 1.375rem; font-weight: 650; letter-spacing: -.015em; margin: 0 0 1rem; }
+    h2 { font-size: 1.0625rem; font-weight: 600; margin: 1.75rem 0 .75rem; }
+    p { margin: 0 0 .75rem; }
+    a { color: var(--brand-ink); }
+    a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, header a:focus-visible, nav.pager a:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    table { width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); border-collapse: separate; border-spacing: 0; }
+    th, td { border: 0; border-bottom: 1px solid var(--line-soft); text-align: left; padding: .625rem .875rem; }
+    th { font-size: .8125rem; font-weight: 600; color: var(--muted); background: #f3ecdd; border-bottom: 1px solid var(--line); }
+    td { font-variant-numeric: tabular-nums; }
+    tbody tr { transition: background-color 120ms ease; }
+    tbody tr:hover td { background: var(--brand-row); }
+    tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+    label { display: block; margin-top: .875rem; font-weight: 600; font-size: .875rem; }
+    input[type=text], input[type=password], input[type=email], input[type=search] { padding: .5rem .625rem; width: 20rem; max-width: 100%; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; transition: border-color 140ms ease; }
+    input:hover, select:hover { border-color: var(--hover-line); }
+    input:focus-visible, select:focus-visible { border-color: var(--brand); }
+    select { padding: .5rem .625rem; max-width: 100%; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+    button { display: block; width: max-content; margin-top: 1rem; padding: .5rem 1rem; font: inherit; font-weight: 550; color: #fffdf8; background: var(--brand); border: 1px solid var(--brand); border-radius: 8px; cursor: pointer; transition: background-color 140ms ease, transform 120ms ease; }
+    form[role=search] button { margin-top: 0; }
+    button:hover { background: var(--brand-ink); }
+    button:active { transform: translateY(1px); }
+    .alert { background: var(--danger-tint); border: 1px solid var(--danger-line); color: var(--danger); padding: .625rem .875rem; margin: 1rem 0; border-radius: 8px; }
+    .field-error { color: var(--danger); font-size: .8125rem; margin-top: .375rem; }
+    .note { background: var(--brand-tint); border: 1px solid var(--line); color: #5c3814; padding: .625rem .875rem; margin: 0 0 1rem; border-radius: 8px; }
+    .captcha { background: #f3ecdd; border: 1px dashed #c9bca5; border-radius: var(--radius); padding: 1rem; margin: 0 0 1rem; color: var(--muted); text-align: center; }
+    .captcha p { margin: 0; }
+    form[role=search] { display: flex; align-items: flex-end; gap: .75rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
+    form[role=search] label { margin-top: 0; }
+    form[role=search] input { width: 18rem; }
+    ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: .75rem; }
+    li a { display: block; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: .75rem .875rem; font-weight: 550; color: var(--ink); text-decoration: none; transition: border-color 140ms ease, color 140ms ease; }
+    li a:hover { border-color: var(--brand); color: var(--brand-ink); }
+    dl { display: grid; grid-template-columns: 13rem 1fr; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); margin: 0 0 1.25rem; }
+    dt, dd { padding: .5rem .875rem; margin: 0; border-bottom: 1px solid var(--line-soft); }
+    dt { color: var(--muted); font-weight: 600; font-size: .875rem; }
+    dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    dt:nth-last-child(2), dd:last-child { border-bottom: 0; }
+    nav.pager { display: flex; gap: .5rem; margin-top: 1.25rem; }
+    nav.pager a { display: inline-block; padding: .375rem .75rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font-weight: 550; font-size: .875rem; text-decoration: none; transition: border-color 140ms ease, color 140ms ease; }
+    nav.pager a:hover { border-color: var(--brand); color: var(--brand-ink); }
+    @media (max-width: 40rem) {
+      main { margin-top: 1rem; padding: 0 1rem; }
+      header { padding: .5rem 1rem; }
+      dl { grid-template-columns: 1fr; }
+      dl dt { padding-bottom: 0; }
+      dl dd { padding-top: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; }
+      button:active { transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Mock Business App</strong>
+    
+  </header>
+  <main>
+    
+    
+<h1>Sign in</h1>
+
+
+<form method="post" action="/app/login">
+  <input type="hidden" name="csrf_token" value="473d452d744b831b42314a47782ff66ad9f0a982c7e5301bb75f9986ea377160">
+  <label for="username">Username</label>
+  <input type="text" id="username" name="username" autocomplete="username" required="">
+  <label for="password">Password</label>
+  <input type="password" id="password" name="password" autocomplete="current-password" required="">
+  <button type="submit">Log in</button>
+</form>
+
+  </main>
+
+</body></html>

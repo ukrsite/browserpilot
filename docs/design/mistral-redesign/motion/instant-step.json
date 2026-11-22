@@ -1,0 +1,6 @@
+{
+  "surface": "/tasks",
+  "pollWindowMs": 3000,
+  "transitionCalls": 0,
+  "maxRunningAnimations": 0
+}

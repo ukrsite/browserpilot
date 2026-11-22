@@ -1,0 +1,39 @@
+{
+  "slug": "approval_detail",
+  "set": "before",
+  "width": 375,
+  "url": "http://127.0.0.1:60633/approvals/ba9defc4-9fd7-489b-920c-1774baafe4ad",
+  "title": "BrowserPilot console",
+  "from_base_code": true,
+  "styles": {
+    "body": {
+      "backgroundColor": "rgb(15, 17, 21)",
+      "color": "rgb(232, 234, 238)",
+      "fontFamily": "-apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "fontSize": "13px",
+      "position": "static"
+    },
+    "th": {
+      "backgroundColor": "rgb(30, 34, 42)",
+      "color": "rgb(154, 161, 173)",
+      "fontFamily": "-apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "fontSize": "12px",
+      "position": "sticky"
+    },
+    "h1": {
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "color": "rgb(232, 234, 238)",
+      "fontFamily": "-apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "fontSize": "16px",
+      "position": "static"
+    },
+    "visibleTables": 2,
+    "documentScrollWidth": 375,
+    "viewportWidth": 375
+  },
+  "text": "Approval\n\nCreate an invoice for Beta Heating Ltd.\n\nAwaiting approval display row.\n\nPending\nProfile: Mock business app\nopen task\n\nPAYLOAD HASH (64-HEX SHA-256)\n010043C6FE26DA31741BDD968F309CCE1DE771CF731427E9F1881B0BDE5FD73D\n\nexpires in 59m 26s\n\nFIELD\tVALUE\nAmount\tamount450.00\nCurrency\tcurrencyUSD\nFIELD\tPARAM\tEXPECTED\tOBSERVED\namount\tinvoice.amount\t450.00\t450.00\ncurrency\tinvoice.currency\tUSD\tUSD\n\nApprove 010043\nReject 010043\n\nTasks\nNew task\nApprovals\nAudit\nLog out\nolivia\noperator",
+  "axe": {
+    "error": null,
+    "violations": []
+  }
+}

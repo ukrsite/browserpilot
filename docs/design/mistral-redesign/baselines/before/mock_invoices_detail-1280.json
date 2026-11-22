@@ -1,0 +1,33 @@
+{
+  "slug": "mock_invoices_detail",
+  "set": "before",
+  "width": 1280,
+  "url": "http://127.0.0.1:60610/app/invoices/1",
+  "title": "Invoice INV-00001",
+  "from_base_code": true,
+  "styles": {
+    "body": {
+      "backgroundColor": "rgb(238, 241, 244)",
+      "color": "rgb(23, 34, 46)",
+      "fontFamily": "ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "fontSize": "15px",
+      "position": "static"
+    },
+    "th": null,
+    "h1": {
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "color": "rgb(23, 34, 46)",
+      "fontFamily": "ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "fontSize": "22px",
+      "position": "static"
+    },
+    "visibleTables": 0,
+    "documentScrollWidth": 1280,
+    "viewportWidth": 1280
+  },
+  "text": "Mock Business App\nDashboard\nCustomers\nJobs\nInvoices\nLog out\nInvoice INV-00001\nInvoice ID\n1\nJob\nJob 1\nAmount\n450.00 USD\nStatus\ndraft\nCreated\n2026-01-01T00:00:00+00:00\nActions\nSend invoice\n\nFinalize invoice\n\nBack to invoices",
+  "axe": {
+    "error": null,
+    "violations": []
+  }
+}

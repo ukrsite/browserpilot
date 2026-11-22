@@ -1,0 +1,33 @@
+{
+  "slug": "login",
+  "set": "after",
+  "width": 375,
+  "url": "http://127.0.0.1:63682/login",
+  "title": "BrowserPilot console",
+  "from_base_code": false,
+  "styles": {
+    "body": {
+      "backgroundColor": "oklch(0.982 0.005 85)",
+      "color": "oklch(0.16 0.008 85)",
+      "fontFamily": "-apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "fontSize": "16px",
+      "position": "static"
+    },
+    "th": null,
+    "h1": {
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "color": "oklch(0.16 0.008 85)",
+      "fontFamily": "-apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "fontSize": "32px",
+      "position": "static"
+    },
+    "visibleTables": 0,
+    "documentScrollWidth": 375,
+    "viewportWidth": 375
+  },
+  "text": "BrowserPilot console\n\nUsername\n\nPassword\n\nLog in\n\nTasks\nApprovals\nAudit",
+  "axe": {
+    "error": null,
+    "violations": []
+  }
+}

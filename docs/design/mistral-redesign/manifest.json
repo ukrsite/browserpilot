@@ -1,0 +1,100 @@
+{
+  "schema_version": "1",
+  "tc": "TC-11.1",
+  "feature": "mistral-redesign",
+  "capture_tools": {
+    "console_and_mock": "frontend/tests/tools/capture_evidence.mjs",
+    "mock_login": "frontend/tests/tools/capture_mock_login.mjs",
+    "mock_html": "frontend/tests/tools/capture_html.mjs",
+    "motion": "frontend/tests/e2e/mistral_evidence.spec.ts (BP_EVIDENCE_WRITE=1)"
+  },
+  "matrix": {
+    "console_routes": 8,
+    "console_widths": [
+      1280,
+      375
+    ],
+    "mock_pages": 8,
+    "captures_per_set": 24
+  },
+  "sets": {
+    "before": [
+      "before/login-1280.png",
+      "before/login-375.png",
+      "before/tasks-1280.png",
+      "before/tasks-375.png",
+      "before/tasks_new-1280.png",
+      "before/tasks_new-375.png",
+      "before/task_detail-1280.png",
+      "before/task_detail-375.png",
+      "before/task_verification-1280.png",
+      "before/task_verification-375.png",
+      "before/approvals-1280.png",
+      "before/approvals-375.png",
+      "before/approval_detail-1280.png",
+      "before/approval_detail-375.png",
+      "before/audit-1280.png",
+      "before/audit-375.png",
+      "before/mock_login-1280.png",
+      "before/mock_dashboard-1280.png",
+      "before/mock_customers-1280.png",
+      "before/mock_customers_detail-1280.png",
+      "before/mock_jobs-1280.png",
+      "before/mock_jobs_detail-1280.png",
+      "before/mock_invoices-1280.png",
+      "before/mock_invoices_detail-1280.png"
+    ],
+    "after": [
+      "after/login-1280.png",
+      "after/login-375.png",
+      "after/tasks-1280.png",
+      "after/tasks-375.png",
+      "after/tasks_new-1280.png",
+      "after/tasks_new-375.png",
+      "after/task_detail-1280.png",
+      "after/task_detail-375.png",
+      "after/task_verification-1280.png",
+      "after/task_verification-375.png",
+      "after/approvals-1280.png",
+      "after/approvals-375.png",
+      "after/approval_detail-1280.png",
+      "after/approval_detail-375.png",
+      "after/audit-1280.png",
+      "after/audit-375.png",
+      "after/mock_login-1280.png",
+      "after/mock_dashboard-1280.png",
+      "after/mock_customers-1280.png",
+      "after/mock_customers_detail-1280.png",
+      "after/mock_jobs-1280.png",
+      "after/mock_jobs_detail-1280.png",
+      "after/mock_invoices-1280.png",
+      "after/mock_invoices_detail-1280.png"
+    ]
+  },
+  "motion": [
+    "motion/fade-frames/frame-00.png",
+    "motion/fade-frames/frame-01.png",
+    "motion/fade-frames/frame-02.png",
+    "motion/fade-frames/frame-03.png",
+    "motion/fade-frames/frame-04.png",
+    "motion/fade-frames/frame-05.png",
+    "motion/fade-frames/frame-06.png",
+    "motion/fade-frames/frame-07.png",
+    "motion/fade-frames.json",
+    "motion/reduced-motion-approvals-1280.png",
+    "motion/reduced-motion.json",
+    "motion/instant-step-tasks-1280.png",
+    "motion/instant-step.json",
+    "motion/a5-degrade-approvals-1280.png",
+    "motion/a5-degrade.json"
+  ],
+  "meta": {
+    "before": {
+      "from_base_code": true,
+      "base_commit": "726ed3f"
+    },
+    "after": {
+      "from_base_code": false
+    }
+  }
+}

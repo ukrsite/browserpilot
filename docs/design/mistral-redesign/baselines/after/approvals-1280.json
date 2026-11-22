@@ -1,0 +1,39 @@
+{
+  "slug": "approvals",
+  "set": "after",
+  "width": 1280,
+  "url": "http://127.0.0.1:63682/approvals",
+  "title": "BrowserPilot console",
+  "from_base_code": false,
+  "styles": {
+    "body": {
+      "backgroundColor": "oklch(0.982 0.005 85)",
+      "color": "oklch(0.16 0.008 85)",
+      "fontFamily": "-apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "fontSize": "16px",
+      "position": "static"
+    },
+    "th": {
+      "backgroundColor": "oklch(1 0 0)",
+      "color": "oklch(0.16 0.008 85 / 0.62)",
+      "fontFamily": "-apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "fontSize": "13px",
+      "position": "sticky"
+    },
+    "h1": {
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "color": "oklch(0.16 0.008 85)",
+      "fontFamily": "-apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "fontSize": "32px",
+      "position": "static"
+    },
+    "visibleTables": 1,
+    "documentScrollWidth": 1280,
+    "viewportWidth": 1280
+  },
+  "text": "Approvals\n\nStatus\nAll active and decided\nPending\nApproved\nRejected\nExpired\nCancelled\n\nTask\tKind\tStatus\tRequested\tDecided / Expires\nCreate an invoice for Beta Heating Ltd.\tsensitive_action\tPending\t2026-11-22 00:34:18 UTC\t2026-11-22 01:34:18 UTC\nTasks\nNew task\nApprovals\nAudit\nLog out\nolivia\noperator",
+  "axe": {
+    "error": null,
+    "violations": []
+  }
+}

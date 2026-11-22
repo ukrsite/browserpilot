@@ -1,0 +1,33 @@
+{
+  "slug": "mock_customers_detail",
+  "set": "after",
+  "width": 1280,
+  "url": "http://127.0.0.1:63673/app/customers/1",
+  "title": "Acme Plumbing",
+  "from_base_code": false,
+  "styles": {
+    "body": {
+      "backgroundColor": "rgb(247, 242, 232)",
+      "color": "rgb(43, 38, 32)",
+      "fontFamily": "ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "fontSize": "15px",
+      "position": "static"
+    },
+    "th": null,
+    "h1": {
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "color": "rgb(43, 38, 32)",
+      "fontFamily": "ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+      "fontSize": "22px",
+      "position": "static"
+    },
+    "visibleTables": 0,
+    "documentScrollWidth": 1280,
+    "viewportWidth": 1280
+  },
+  "text": "Mock Business App\nDashboard\nCustomers\nJobs\nInvoices\nLog out\nAcme Plumbing\nCustomer ID\n1\nEmail\nbilling@acme-plumbing.example.test\nCreated\n2026-01-01T00:00:00+00:00\n\nBack to customers",
+  "axe": {
+    "error": null,
+    "violations": []
+  }
+}
