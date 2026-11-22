@@ -245,8 +245,10 @@ describe("[TC-2.6] paper-only theme: zero dark-mode machinery", () => {
 
 // ---------------------------------------------------------------- helpers
 
+// Console scope only: the mock app is a separate synthetic target with its own warm palette in its
+// <style> block (mistral S6, TC-7.x freeze guards), so its literals are governed there, not here.
 function gitDiffLines(): { file: string; line: string }[] {
-  const out = execFileSync("git", ["diff", `${BASE}`, "--unified=0", "--", "frontend/src", "mock_app"], {
+  const out = execFileSync("git", ["diff", `${BASE}`, "--unified=0", "--", "frontend/src"], {
     cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
   });
   const lines: { file: string; line: string }[] = [];

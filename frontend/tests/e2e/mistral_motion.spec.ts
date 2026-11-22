@@ -117,6 +117,10 @@ async function snapshot(page: Page): Promise<VtSnap> {
 
 /** Run a navigation action, wait for its transition (if any) to finish, return the activity record. */
 async function measure(page: Page, action: () => Promise<void>): Promise<VtSnap> {
+  // settle any transition still open from the previous step, so its calls cannot leak into this window
+  await page
+    .waitForFunction(() => (window as unknown as VtWindow).__vtSnapshot().open === 0, null, { timeout: 5_000 })
+    .catch(() => undefined);
   await page.evaluate(() => (window as unknown as VtWindow).__vtReset());
   await action();
   await page
@@ -141,7 +145,7 @@ async function durationSlowMs(page: Page): Promise<number> {
 }
 
 function expectOneFade(s: VtSnap, slowMs: number, label: string): void {
-  expect(s.calls, `${label}: document.startViewTransition must run exactly once per navigation`).toBe(1);
+  expect(s.calls, `${label}: document.startViewTransition must run exactly once per navigation (observed ${s.calls})`).toBe(1);
   // one fade = one startViewTransition call (asserted above) with its old/new pair; Chromium may recreate
   // the Animation objects mid-transition, so distinct-object counts are not a per-navigation count —
   // the never-two-at-once guard is maxConcurrentOld (asserted in the sampler leg below).
@@ -388,8 +392,9 @@ test("[TC-8.1] keyboard-only: Tab order is skip -> content -> nav and Enter on n
   const slow = await durationSlowMs(page);
   for (const label of ["Approvals", "Audit", "Tasks"]) {
     // each walk starts from the document start: after a route change the sequential-focus starting point
-    // stays on the nav link just activated (blur does not reset it), so reload /tasks for a fresh tab sequence
-    if (label !== "Approvals") await page.goto(`${UI_URL}/tasks`, { waitUntil: "load" });
+    // stays on the nav link just activated (blur does not reset it), so reload a fresh page for the tab sequence.
+    // Start from a DIFFERENT route than the target, so Enter on the nav link is a real console->console route change.
+    if (label !== "Approvals") await page.goto(`${UI_URL}${label === "Tasks" ? "/audit" : "/tasks"}`, { waitUntil: "load" });
     const regions: Region[] = [];
     let found = false;
     for (let i = 0; i < 80 && !found; i++) {

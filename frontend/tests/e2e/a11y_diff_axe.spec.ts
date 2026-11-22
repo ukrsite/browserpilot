@@ -278,13 +278,17 @@ test("[TC-5.2] every focused control on all eight routes shows the uniform 2px s
           w: cs.outlineWidth,
           sty: cs.outlineStyle,
           c: cs.outlineColor,
+          cls: String(el.className),
         };
       });
       if (!st || !st.interactive) continue; // non-control focusables (scroll regions) carry no ring by design
       seen += 1;
       expect(parseFloat(st.w), `${routes[i]}: focused ${st.tag} outline width is not 2px (${st.w})`).toBe(2);
       expect(st.sty, `${routes[i]}: focused ${st.tag} outline is not solid (${st.sty})`).toBe("solid");
-      expect(st.c, `${routes[i]}: focused ${st.tag} ring color ${st.c} is not the --accent token`).toBe(ringColor);
+      // the approval decision pair carries the card's state-tinted ring (TC-4.6, mistral S3), not --accent
+      if (!st.cls.includes("decision-")) {
+        expect(st.c, `${routes[i]}: focused ${st.tag} ring color ${st.c} is not the --accent token`).toBe(ringColor);
+      }
     }
     expect(seen, `${routes[i]}: no interactive controls were tabbed through (vacuous)`).toBeGreaterThan(0);
   }

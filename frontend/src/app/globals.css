@@ -48,7 +48,7 @@ select.filter-pill { border-radius: 999px; }
 /* expander toggles (ValueCell aria-expanded buttons): reveal transitions at --duration-base only */
 button[aria-expanded] { transition-duration: var(--duration-base); }
 /* nav shell (mistral S4): the active console link is a pill; underline and aria-current come from Nav */
-header.nav nav a[aria-current="page"] { border-radius: 999px; padding: var(--space-1) var(--space-3); }
+header.nav nav a[aria-current="page"] { border-radius: 999px; }
 /* login CTA (mistral S4): the ink-filled submit pill is a 40px touch target */
 button.cta { min-height: 40px; }
 /* audit + verification surfaces (mistral S5) — page-level only; VerificationReportView stays zero-diff */
