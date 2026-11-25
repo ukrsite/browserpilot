@@ -37,8 +37,6 @@ export function runViewTransition(update: () => void): void {
 /** True only for a plain, same-origin, primary-button click on a console link. */
 export function shouldInterceptClick(event: MouseEvent, anchor: HTMLAnchorElement | null): boolean {
   if (!anchor) return false;
-  // keyboard-generated click (Enter on a focused link) carries detail 0: no transition for keyboard actions
-  if (event.detail === 0) return false;
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
   if (anchor.target && anchor.target !== "_self") return false;
   if (anchor.hasAttribute("download")) return false;
