@@ -314,7 +314,8 @@ describe("[TC-10.4] (mistral S7 view-transition guard) shouldInterceptClick scop
     document.body.appendChild(a);
     return a;
   };
-  const click = (init: MouseEventInit = {}): MouseEvent => new MouseEvent("click", { button: 0, bubbles: true, cancelable: true, ...init });
+  // detail 1 = a real mouse click; keyboard-generated clicks carry detail 0 (see the keyboard test below)
+  const click = (init: MouseEventInit = {}): MouseEvent => new MouseEvent("click", { button: 0, detail: 1, bubbles: true, cancelable: true, ...init });
   afterEach(() => {
     document.body.replaceChildren();
   });
@@ -324,6 +325,11 @@ describe("[TC-10.4] (mistral S7 view-transition guard) shouldInterceptClick scop
     for (const href of ["/tasks", "/tasks/abc", "/tasks/abc/verification", "/approvals?x=1", "/audit", `${window.location.origin}/tasks`]) {
       expect(shouldInterceptClick(click(), anchor(href)), href).toBe(true);
     }
+  });
+
+  test("a keyboard-generated click (detail 0, Enter on a link) is never intercepted", async () => {
+    const { shouldInterceptClick } = await loadWrapper();
+    expect(shouldInterceptClick(click({ detail: 0 }), anchor("/tasks"))).toBe(false);
   });
 
   test("modified or non-primary clicks are never intercepted", async () => {
