@@ -20,7 +20,6 @@ import { loginOperator, runSeed, REPO } from "./helpers/login";
 const DOCS = path.join(REPO, "docs", "design", "mistral-redesign");
 const MOTION = path.join(DOCS, "motion");
 const WRITE = process.env.BP_EVIDENCE_WRITE === "1";
-const PAPER = "rgb(251, 249, 245)"; // oklch(0.982 0.005 85) as composited by the browser
 
 // ── probes ────────────────────────────────────────────────────────────────────────────────────
 
