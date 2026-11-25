@@ -61,6 +61,24 @@ def resolve_script(name: str) -> Path:
     return chosen
 
 
+# Runs inside the browser-worker container (its own env carries the RPC token); stdlib only, best effort.
+_DRAIN_CONTEXTS = """
+import json, os, urllib.request as u
+base = "http://127.0.0.1:9000"
+headers = {"Authorization": "Bearer " + os.environ.get("BP_WORKER_RPC_TOKEN", "")}
+try:
+    listed = json.load(u.urlopen(u.Request(base + "/v1/contexts", headers=headers), timeout=10))
+    for c in listed:
+        req = u.Request(base + "/v1/contexts/" + c["task_id"], headers=headers, method="DELETE")
+        try:
+            u.urlopen(req, timeout=10).close()
+        except Exception:
+            pass
+except Exception:
+    pass
+"""
+
+
 class ScriptSwitch:
     def __init__(self, stack: Any) -> None:
         self._stack = stack
@@ -80,6 +98,7 @@ class ScriptSwitch:
         if full == self._applied:
             self.last_recreated = False
             return  # hash-compare skip: identical config, container already in that state
+        self._drain_worker_contexts()
         proc = subprocess.run(
             [*self._stack.base, "up", "-d", "--no-deps", "--force-recreate", "orchestrator"],
             env={**os.environ, **{k: v for k, v in full.items()}},
@@ -90,6 +109,22 @@ class ScriptSwitch:
         self._applied = full
         self._dirty = full != DEFAULT_ENV
         self.last_recreated = True
+
+    def _drain_worker_contexts(self) -> None:
+        """Delete browser contexts the worker still holds before the orchestrator is force-recreated.
+
+        A context created by a task that is cancelled right before a recreate is never DELETEd (the old
+        orchestrator is SIGKILLed first), so the worker answers every later create for that profile with 409
+        ``context_busy`` until the idle reaper (~900s) clears it. Draining here makes the switch deterministic.
+        Best effort: a failure is ignored, so the recreate and the test that follows still decide the outcome.
+        """
+        try:
+            subprocess.run(
+                [*self._stack.base, "exec", "-T", "browser-worker", "python", "-I", "-c", _DRAIN_CONTEXTS],
+                capture_output=True, text=True, cwd=ROOT, timeout=60,
+            )
+        except (subprocess.SubprocessError, OSError):
+            pass
 
     def _wire_base(self) -> str:
         if self._wire_port is None:
