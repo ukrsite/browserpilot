@@ -2,7 +2,7 @@
   "slug": "task_verification",
   "set": "after",
   "width": 375,
-  "url": "http://127.0.0.1:63682/tasks/69aca491-347d-4363-a274-dfce63c62db8/verification",
+  "url": "http://127.0.0.1:55093/tasks/49e84bfa-8a32-4ef1-97bb-1530e29e78a4/verification",
   "title": "BrowserPilot console",
   "from_base_code": false,
   "styles": {
@@ -31,7 +31,7 @@
     "documentScrollWidth": 375,
     "viewportWidth": 375
   },
-  "text": "Verification report\nSucceeded\n\nBack to task\n\nVerification passed\n\nVerifier ui-seed-verifier@69aca491 · started 2026-11-22 00:34:17 UTC · completed 2026-11-22 00:34:17 UTC\n\nscope: invoice\n\nRecord\tCheck\tStatus\tExpected\tActual\tAttempts\ncustomer\texists\tpass\tBeta Heating Ltd\tBeta Heating Ltd\t\n2026-11-22 00:34:17 UTC\nok\n\njob\texists\tpass\tAnnual boiler service\tAnnual boiler service\t\n2026-11-22 00:34:17 UTC\nok\n\ninvoice\tamount\tpass\t450.00\t450.00\t\n2026-11-22 00:34:14 UTC\npass\nTasks\nNew task\nApprovals\nAudit\nLog out\nolivia\noperator",
+  "text": "Verification report\nSucceeded\n\nBack to task\n\nVerification passed\n\nVerifier ui-seed-verifier@49e84bfa · started 2026-11-25 19:21:35 UTC · completed 2026-11-25 19:21:35 UTC\n\nscope: invoice\n\nRecord\tCheck\tStatus\tExpected\tActual\tAttempts\ncustomer\texists\tpass\tBeta Heating Ltd\tBeta Heating Ltd\t\n2026-11-25 19:21:35 UTC\nok\n\njob\texists\tpass\tAnnual boiler service\tAnnual boiler service\t\n2026-11-25 19:21:35 UTC\nok\n\ninvoice\tamount\tpass\t450.00\t450.00\t\n2026-11-25 19:21:32 UTC\npass\nTasks\nNew task\nApprovals\nAudit\nLog out\nolivia\noperator",
   "axe": {
     "error": null,
     "violations": []

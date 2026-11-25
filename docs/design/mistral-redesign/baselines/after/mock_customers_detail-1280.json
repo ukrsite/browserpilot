@@ -2,7 +2,7 @@
   "slug": "mock_customers_detail",
   "set": "after",
   "width": 1280,
-  "url": "http://127.0.0.1:63673/app/customers/1",
+  "url": "http://127.0.0.1:55089/app/customers/1",
   "title": "Acme Plumbing",
   "from_base_code": false,
   "styles": {

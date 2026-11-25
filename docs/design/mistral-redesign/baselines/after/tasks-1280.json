@@ -2,7 +2,7 @@
   "slug": "tasks",
   "set": "after",
   "width": 1280,
-  "url": "http://127.0.0.1:63682/tasks",
+  "url": "http://127.0.0.1:55093/tasks",
   "title": "BrowserPilot console",
   "from_base_code": false,
   "styles": {
@@ -31,7 +31,7 @@
     "documentScrollWidth": 1280,
     "viewportWidth": 1280
   },
-  "text": "Skip to task list\nTasks\nLive\nTask list\nCreated\tInstruction\tStatus\tQueue\tFailure\tFlags\tApproval\n2026-11-22 00:34:18 UTC\tRunning display row with a few steps.\tRunning\t—\t—\t—\t—\n2026-11-22 00:34:18 UTC\tAwaiting approval display row.\tAwaiting approval\t—\t—\t—\tReview approval\n2026-11-22 00:34:18 UTC\tVerifying display row (report still pending).\tVerifying\t—\t—\t—\t—\n2026-11-22 00:34:18 UTC\tCancelled display row.\tCancelled\t—\t—\t—\t—\n2026-11-22 00:34:18 UTC\tFailed display row.\tFailed\t—\t\nSTEP_LIMIT_EXCEEDED\nStep limit reached.\n\t—\t—\n2026-11-22 00:34:18 UTC\tFailed verification display row.\tFailed\t—\t\nVERIFICATION_FAILED\n\t—\t—\n2026-11-22 00:34:17 UTC\tSucceeded display row.\tSucceeded\t—\t—\t—\t—\n2026-11-22 00:34:17 UTC\tParked pending row.\tPending\t#1\t—\t—\t—\nTasks\nNew task\nApprovals\nAudit\nLog out\nolivia\noperator",
+  "text": "Skip to task list\nTasks\nLive\nTask list\nCreated\tInstruction\tStatus\tQueue\tFailure\tFlags\tApproval\n2026-11-25 19:21:35 UTC\tRunning display row with a few steps.\tRunning\t—\t—\t—\t—\n2026-11-25 19:21:35 UTC\tAwaiting approval display row.\tAwaiting approval\t—\t—\t—\tReview approval\n2026-11-25 19:21:35 UTC\tVerifying display row (report still pending).\tVerifying\t—\t—\t—\t—\n2026-11-25 19:21:35 UTC\tCancelled display row.\tCancelled\t—\t—\t—\t—\n2026-11-25 19:21:35 UTC\tFailed display row.\tFailed\t—\t\nSTEP_LIMIT_EXCEEDED\nStep limit reached.\n\t—\t—\n2026-11-25 19:21:35 UTC\tFailed verification display row.\tFailed\t—\t\nVERIFICATION_FAILED\n\t—\t—\n2026-11-25 19:21:35 UTC\tSucceeded display row.\tSucceeded\t—\t—\t—\t—\n2026-11-25 19:21:35 UTC\tParked pending row.\tPending\t#1\t—\t—\t—\nTasks\nNew task\nApprovals\nAudit\nLog out\nolivia\noperator",
   "axe": {
     "error": null,
     "violations": []
