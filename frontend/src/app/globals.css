@@ -147,8 +147,11 @@ table.grid th {
   font-size: 13px;
   padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border);
 }
-table.grid td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: break-word; }
+table.grid td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
 table.grid td.mono { font-size: 12px; }
+/* Gate 8 MAJOR: audit Time and Actor are whole words, not identifiers to shred — keep them on one line.
+   Scoped to the explicit .nowrap class so the sticky-header geometry of other tables is untouched. */
+table.grid td.nowrap { white-space: nowrap; }
 .rail { border-left: var(--rail) solid var(--border); }
 .rail-ok { border-left-color: var(--state-ok); }
 .rail-warn { border-left-color: var(--state-warn); }

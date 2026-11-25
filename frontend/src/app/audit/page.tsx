@@ -159,8 +159,8 @@ function Trail(): ReactNode {
             <tbody>
               {events.map((e) => (
                 <tr key={e.id}>
-                  <td className="mono">{fmtDateTime(e.created_at)}</td>
-                  <td>{e.actor_user?.username ?? e.actor}</td>
+                  <td className="mono nowrap">{fmtDateTime(e.created_at)}</td>
+                  <td className="nowrap">{e.actor_user?.username ?? e.actor}</td>
                   <td>
                     <code className="mono">{e.event_type}</code>
                   </td>
