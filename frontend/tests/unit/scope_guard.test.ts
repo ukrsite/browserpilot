@@ -31,8 +31,13 @@ const TOOLING: RegExp[] = [
   /^test-results\//,
   /^(backend|frontend|frontend\/src)\/\.claude\//,
 ];
+// Decision 2026-11-25 (user, S9 closure): the SP plugin's browser-context drain (si15 leak fix) is the one
+// frozen fixture this branch changes. Exempt by exact path only; every other frozen path stays frozen.
+const FROZEN_EXCEPTIONS: string[] = ["tests/fixtures/plugins/scripts.py"];
 const outOfScope = (files: string[]): string[] =>
-  files.filter((f) => !ALLOWED.some((r) => r.test(f)) && !TOOLING.some((r) => r.test(f)));
+  files.filter(
+    (f) => !ALLOWED.some((r) => r.test(f)) && !TOOLING.some((r) => r.test(f)) && !FROZEN_EXCEPTIONS.includes(f),
+  );
 
 describe("[TC-11.4] zero-diff scope guard vs 726ed3f", () => {
   test("[TC-11.4] tracked diff (commits + working tree) lies inside the allowed set", () => {
@@ -61,7 +66,7 @@ describe("[TC-11.4] zero-diff scope guard vs 726ed3f", () => {
   ];
   for (const p of EMPTY) {
     test(`[TC-11.4] empty diff: ${p}`, () => {
-      expect(git(["diff", BASE, "--name-only", "--", p]).trim()).toBe("");
+      expect(lines(git(["diff", BASE, "--name-only", "--", p])).filter((f) => !FROZEN_EXCEPTIONS.includes(f))).toEqual([]);
       const untracked = lines(git(["ls-files", "--others", "--exclude-standard", "--", p])).filter(
         (f) => !TOOLING.some((r) => r.test(f)),
       );
@@ -106,6 +111,6 @@ describe("[TC-11.6] re-anchoring integrity sweep", () => {
   });
 
   test("[TC-11.6] top-level tests/ has an empty diff", () => {
-    expect(git(["diff", BASE, "--name-only", "--", "tests"]).trim()).toBe("");
+    expect(lines(git(["diff", BASE, "--name-only", "--", "tests"])).filter((f) => !FROZEN_EXCEPTIONS.includes(f))).toEqual([]);
   });
 });

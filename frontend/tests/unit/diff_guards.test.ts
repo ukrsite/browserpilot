@@ -93,8 +93,11 @@ describe("[TC-10.4] zero churn on pre-existing test/QA files", () => {
   test("every tests/ and docs/qa/ path in the diff is new at 58e14d6 (no hunks on existing files)", () => {
     const diffed = parseDiff(git(["diff", BASE, "--", "tests/", "docs/qa/"]).stdout);
     const preexisting: string[] = [];
+    // Decision 2026-11-25 (user, S9 closure): exact-path exception for the SP plugin's si15 leak drain.
+    const decidedExceptions = ["tests/fixtures/plugins/scripts.py"];
     for (const f of diffed) {
       for (const p of [...new Set([f.old, f.new])]) {
+        if (decidedExceptions.includes(p)) continue;
         if (git(["cat-file", "-e", `${BASE}:${p}`]).status === 0) preexisting.push(p);
       }
     }
