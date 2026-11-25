@@ -29,6 +29,7 @@ const TOOLING: RegExp[] = [
   /^\.claude\/statusline\.js$/,
   /^\.playwright-mcp\//,
   /^test-results\//,
+  /^\.serena\//,
   /^(backend|frontend|frontend\/src)\/\.claude\//,
 ];
 // Decision 2026-11-25 (user, S9 closure): the SP plugin's browser-context drain (si15 leak fix) is the one
