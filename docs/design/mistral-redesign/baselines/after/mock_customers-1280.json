@@ -2,7 +2,7 @@
   "slug": "mock_customers",
   "set": "after",
   "width": 1280,
-  "url": "http://127.0.0.1:60431/app/customers",
+  "url": "http://127.0.0.1:62059/app/customers",
   "title": "Customers",
   "from_base_code": false,
   "styles": {

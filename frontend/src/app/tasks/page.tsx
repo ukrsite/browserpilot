@@ -79,7 +79,7 @@ export default function TasksPage(): ReactNode {
             {tasks.map((t) => (
               <tr key={t.id} className={`rail rail-${STATUS_TONE[t.status]}`}>
                 <td className="mono nowrap">{fmtDateTime(t.created_at)}</td>
-                <td>
+                <td className="prose">
                   <Link href={`/tasks/${t.id}`}>{t.instruction}</Link>
                 </td>
                 <td>

@@ -418,6 +418,26 @@ test("[TC-2.9] 375px: no page-level scroll; tables own their 640px scroll floor;
       expect(f.ox, `${tag}: .table-scroll owns horizontal overflow`).toBe("auto");
       expect(f.panelW, `${tag}: the panel never exceeds main (its border is never clipped)`).toBeLessThanOrEqual(f.mainW);
     }
+    // (b2) prose cells keep their words whole: the cell's content box must fit its longest word
+    // (Gate 8 delta MAJOR: a nowrap sibling column squeezed the instruction below one word).
+    const shredded = await page.evaluate(() =>
+      Array.from(document.querySelectorAll<HTMLElement>("td.prose")).flatMap((td) => {
+        const cs = getComputedStyle(td);
+        const inner = td.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+        const probe = document.createElement("span");
+        probe.style.whiteSpace = "nowrap";
+        probe.style.position = "absolute";
+        probe.style.visibility = "hidden";
+        td.appendChild(probe);
+        const out: string[] = [];
+        for (const w of (td.textContent ?? "").split(/\s+/).filter(Boolean)) {
+          probe.textContent = w;
+          if (probe.getBoundingClientRect().width > inner + 0.5) out.push(w);
+        }
+        probe.remove();
+        return out;
+      }));
+    expect(shredded, `${tag}: no prose cell breaks a word mid-letter`).toEqual([]);
     // (c) sticky header ground: OPAQUE WHITE on paper — RED at base (graphite raised surface)
     const th = await page.evaluate(() => {
       const el = document.querySelector<HTMLElement>(".table-scroll th");
