@@ -2,7 +2,7 @@
   "slug": "task_detail",
   "set": "after",
   "width": 375,
-  "url": "http://127.0.0.1:62062/tasks/83bff8ec-ac3e-44ac-9ece-3e007d3a3391",
+  "url": "http://127.0.0.1:63735/tasks/b429e787-c770-468a-99b5-c8a459a5a1bb",
   "title": "BrowserPilot console",
   "from_base_code": false,
   "styles": {
@@ -25,7 +25,7 @@
     "documentScrollWidth": 375,
     "viewportWidth": 375
   },
-  "text": "Succeeded\nTask 83bff8ec\n\nSucceeded display row.\n\nProfile: mock_business_app · created by olivia · 2026-11-26 22:53:33 UTC\n\nInvoice created for Beta Heating Ltd.\n\nRecords created\n\ncustomer 1001\njob 2002\ninvoice 3003\n\nOpen verification report\n\nSteps\n\n#1navigatesucceeded\n\n#2fillsucceeded\n\n#3read_snapshotsucceeded\n\nsnapshot 0a612f04662bc71b\n\n#4clicksucceeded\n\ncreate the customer record 1001\n\n#5clicksucceeded\n\ncreate the job record 2002\n\n#6clicksucceeded\n\ncreate the invoice record 3003\n\n#7finishsucceeded\n\nTasks\nNew task\nApprovals\nAudit\nLog out\nolivia\noperator",
+  "text": "Succeeded\nTask b429e787\n\nSucceeded display row.\n\nProfile: mock_business_app · created by olivia · 2026-11-26 23:28:40 UTC\n\nInvoice created for Beta Heating Ltd.\n\nRecords created\n\ncustomer 1001\njob 2002\ninvoice 3003\n\nOpen verification report\n\nSteps\n\n#1navigatesucceeded\n\n#2fillsucceeded\n\n#3read_snapshotsucceeded\n\nsnapshot 0a612f04662bc71b\n\n#4clicksucceeded\n\ncreate the customer record 1001\n\n#5clicksucceeded\n\ncreate the job record 2002\n\n#6clicksucceeded\n\ncreate the invoice record 3003\n\n#7finishsucceeded\n\nTasks\nNew task\nApprovals\nAudit\nLog out\nolivia\noperator",
   "axe": {
     "error": null,
     "violations": []

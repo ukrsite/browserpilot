@@ -407,7 +407,9 @@ test("[TC-2.9] 375px: no page-level scroll; tables own their 640px scroll floor;
       Array.from(document.querySelectorAll<HTMLElement>(".table-scroll")).map((el) => {
         const t = el.querySelector<HTMLElement>("table.grid");
         return {
-          min: t ? (getComputedStyle(t).minInlineSize ?? getComputedStyle(t).minWidth) : null,
+          // the approval card's 2-column key/value table is deliberately floor-free (values stay on screen)
+          min: t && !t.classList.contains("fields-table") ? (getComputedStyle(t).minInlineSize ?? getComputedStyle(t).minWidth) : null,
+          fieldsFits: t && t.classList.contains("fields-table") ? t.scrollWidth <= el.clientWidth + 1 : null,
           ox: getComputedStyle(el).overflowX,
           panelW: el.getBoundingClientRect().width,
           mainW: (el.closest("main") as HTMLElement).clientWidth,
@@ -415,6 +417,7 @@ test("[TC-2.9] 375px: no page-level scroll; tables own their 640px scroll floor;
       }));
     for (const f of floors) {
       if (f.min !== null) expect(f.min, `${tag}: .table-scroll table keeps the 640px floor`).toBe("640px");
+      if (f.fieldsFits !== null) expect(f.fieldsFits, `${tag}: the key/value table fits its panel (values never hidden)`).toBe(true);
       expect(f.ox, `${tag}: .table-scroll owns horizontal overflow`).toBe("auto");
       expect(f.panelW, `${tag}: the panel never exceeds main (its border is never clipped)`).toBeLessThanOrEqual(f.mainW);
     }

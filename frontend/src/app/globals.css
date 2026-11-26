@@ -188,6 +188,10 @@ table.grid tbody tr.rail-proposed > td:first-child { border-left-color: var(--st
    lets table layout squeeze the column below one word beside a nowrap column and shreds words
    mid-letter; break-word only breaks a word that cannot fit on a line by itself (Gate 8 delta MAJOR). */
 .table-scroll table.grid td.prose { overflow-wrap: break-word; }
+/* The two-column key/value table on the approval card has no dense columns to protect, so it takes
+   the card's width instead of the 640px floor: at 375 the values being approved stay on screen
+   (Gate 8 delta #2 MAJOR — they were hidden behind the scroll with no sign a column existed). */
+.table-scroll table.grid.fields-table { min-inline-size: 0; }
 /* The floor alone is not the full guarantee: dense auto-layout tables can still starve a
    short-identifier column below its word width at 640px (mono event names, record ids — Gate 8
    round-2 finding 2). Identifier cells never wrap; their min-content then pushes the table past
