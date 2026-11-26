@@ -2,7 +2,7 @@
   "slug": "tasks_new",
   "set": "after",
   "width": 1280,
-  "url": "http://127.0.0.1:55093/tasks/new",
+  "url": "http://127.0.0.1:60441/tasks/new",
   "title": "BrowserPilot console",
   "from_base_code": false,
   "styles": {

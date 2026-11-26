@@ -2,7 +2,7 @@
   "slug": "login",
   "set": "after",
   "width": 375,
-  "url": "http://127.0.0.1:55093/login",
+  "url": "http://127.0.0.1:60441/login",
   "title": "BrowserPilot console",
   "from_base_code": false,
   "styles": {

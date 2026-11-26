@@ -21,7 +21,7 @@ import { PollStatus } from "@/components/PollStatus";
 import { Announcer } from "@/components/Announcer";
 import { usePolling } from "@/lib/usePolling";
 import { useSession } from "@/components/SessionProvider";
-import { TERMINAL, fmtDateTime } from "@/lib/format";
+import { STATUS_TONE, TERMINAL, fmtDateTime } from "@/lib/format";
 
 export default function TaskDetailPage(): ReactNode {
   const params = useParams<{ id: string }>();
@@ -135,9 +135,10 @@ export default function TaskDetailPage(): ReactNode {
     );
   }
 
-  // the detail is one flat hairline card; a failed/interrupted task carries the 3px coral state rail
+  // the detail is one flat hairline card carrying the 3px state rail: coral for a failed/interrupted
+  // task, otherwise the task status's own tone (the signature element is on every card)
   return (
-    <div className={task.failure_reason ? "stack card rail rail-err" : "stack card"}>
+    <div className={`stack card rail rail-${task.failure_reason ? "err" : STATUS_TONE[task.status]}`}>
       <h1 className="row">
         <StatusBadge status={task.status} />
         <span className="muted">Task {task.id.slice(0, 8)}</span>

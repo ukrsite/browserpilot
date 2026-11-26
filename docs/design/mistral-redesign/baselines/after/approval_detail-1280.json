@@ -2,7 +2,7 @@
   "slug": "approval_detail",
   "set": "after",
   "width": 1280,
-  "url": "http://127.0.0.1:55093/approvals/188ce131-6250-4689-97eb-b1b06076a2b2",
+  "url": "http://127.0.0.1:60441/approvals/5e040fa9-714d-43c7-a765-b4cd194c8caf",
   "title": "BrowserPilot console",
   "from_base_code": false,
   "styles": {
@@ -31,7 +31,7 @@
     "documentScrollWidth": 1280,
     "viewportWidth": 1280
   },
-  "text": "Approval\n\nCreate an invoice for Beta Heating Ltd.\n\nAwaiting approval display row.\n\nPending\nProfile: Mock business app\nopen task\n\nPayload hash (64-hex SHA-256)\n9290b4b1713cc9fd5b9b14c8d574fdafcf146283ab3681b679e63a7b81eb6445\n\nexpires in 59m 35s\n\nField\tValue\nAmount\tamount450.00\nCurrency\tcurrencyUSD\nField\tParam\tExpected\tObserved\namount\tinvoice.amount\t450.00\t450.00\ncurrency\tinvoice.currency\tUSD\tUSD\n\nApprove 9290b4\nReject 9290b4\n\nTasks\nNew task\nApprovals\nAudit\nLog out\nolivia\noperator",
+  "text": "Approval\n\nCreate an invoice for Beta Heating Ltd.\n\nAwaiting approval display row.\n\nPending\nProfile: Mock business app\nopen task\n\nPayload hash (64-hex SHA-256)\n68c0b97f1beda593ea438e5a964cdfd51378351c11e335e32e4abc6dc6fe4e0c\n\nexpires in 59m 36s\n\nField\tValue\nAmount\tamount450.00\nCurrency\tcurrencyUSD\nField\tParam\tExpected\tObserved\namount\tinvoice.amount\t450.00\t450.00\ncurrency\tinvoice.currency\tUSD\tUSD\n\nApprove 68c0b9\nReject 68c0b9\n\nTasks\nNew task\nApprovals\nAudit\nLog out\nolivia\noperator",
   "axe": {
     "error": null,
     "violations": []

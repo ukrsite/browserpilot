@@ -2,7 +2,7 @@
   "slug": "approvals",
   "set": "after",
   "width": 1280,
-  "url": "http://127.0.0.1:55093/approvals",
+  "url": "http://127.0.0.1:60441/approvals",
   "title": "BrowserPilot console",
   "from_base_code": false,
   "styles": {
@@ -31,7 +31,7 @@
     "documentScrollWidth": 1280,
     "viewportWidth": 1280
   },
-  "text": "Approvals\n\nStatus\nAll active and decided\nPending\nApproved\nRejected\nExpired\nCancelled\n\nTask\tKind\tStatus\tRequested\tDecided / Expires\nCreate an invoice for Beta Heating Ltd.\tsensitive_action\tPending\t2026-11-25 19:21:35 UTC\t2026-11-25 20:21:35 UTC\nTasks\nNew task\nApprovals\nAudit\nLog out\nolivia\noperator",
+  "text": "Approvals\n\nStatus\nAll active and decided\nPending\nApproved\nRejected\nExpired\nCancelled\n\nTask\tKind\tStatus\tRequested\tDecided / Expires\nCreate an invoice for Beta Heating Ltd.\tsensitive_action\tPending\t2026-11-26 22:31:02 UTC\t2026-11-26 23:31:02 UTC\nTasks\nNew task\nApprovals\nAudit\nLog out\nolivia\noperator",
   "axe": {
     "error": null,
     "violations": []

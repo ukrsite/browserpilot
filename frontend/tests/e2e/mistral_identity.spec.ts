@@ -401,15 +401,22 @@ test("[TC-2.9] 375px: no page-level scroll; tables own their 640px scroll floor;
     // (a) characterization: no page-level horizontal scroll (ui-m invariant, carried forward)
     const sw = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(sw, `${tag}: document scrollWidth must fit the viewport`).toBeLessThanOrEqual(375);
-    // (b) characterization: the 640px floor and container-owned scrolling survive the restyle
+    // (b) characterization: the TABLE keeps the 640px floor and the container owns the scrolling.
+    // The panel itself must stay container-width (Gate 8 MAJOR: a 640px panel spilled out of main).
     const floors = await page.evaluate(() =>
-      Array.from(document.querySelectorAll<HTMLElement>(".table-scroll")).map((el) => ({
-        min: getComputedStyle(el).minInlineSize ?? getComputedStyle(el).minWidth,
-        ox: getComputedStyle(el).overflowX,
-      })));
+      Array.from(document.querySelectorAll<HTMLElement>(".table-scroll")).map((el) => {
+        const t = el.querySelector<HTMLElement>("table.grid");
+        return {
+          min: t ? (getComputedStyle(t).minInlineSize ?? getComputedStyle(t).minWidth) : null,
+          ox: getComputedStyle(el).overflowX,
+          panelW: el.getBoundingClientRect().width,
+          mainW: (el.closest("main") as HTMLElement).clientWidth,
+        };
+      }));
     for (const f of floors) {
-      expect(f.min, `${tag}: .table-scroll keeps the 640px floor`).toBe("640px");
+      if (f.min !== null) expect(f.min, `${tag}: .table-scroll table keeps the 640px floor`).toBe("640px");
       expect(f.ox, `${tag}: .table-scroll owns horizontal overflow`).toBe("auto");
+      expect(f.panelW, `${tag}: the panel never exceeds main (its border is never clipped)`).toBeLessThanOrEqual(f.mainW);
     }
     // (c) sticky header ground: OPAQUE WHITE on paper — RED at base (graphite raised surface)
     const th = await page.evaluate(() => {

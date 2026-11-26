@@ -61,7 +61,7 @@ tr.check-row:has(.badge-err) > td { background: var(--state-err-tint); }
 .error-banner[data-testid="safety-banner"] { border-left: var(--rail) solid var(--state-err); }
 /* view-transition route fade (mistral S7): one orchestrated motion, token-timed (<= --duration-slow),
    off under prefers-reduced-motion. Route changes only — never on polling updates. */
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--duration-base); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--duration-base); animation-timing-function: var(--ease-out); }
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
 }
@@ -176,8 +176,10 @@ table.grid tbody tr.rail-proposed > td:first-child { border-left-color: var(--st
    640px floor (TC-2.9): at narrow viewports the region scrolls, the page never widens. */
 /* mistral bento region: a flat hairline panel on the white surface (no shadow). Carries both the
    task list table and the 40-step trail scroll wrapper (TC-3.1, TC-3.8). */
-.table-scroll { min-inline-size: 640px; overflow: auto; max-height: 70vh; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
-/* Below this width the pattern is declared to scroll, not squeeze: without a floor, narrow
+.table-scroll { overflow: auto; max-height: 70vh; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+/* The panel itself stays container-width (Gate 8 MAJOR: a 640px panel spilled out of main and
+   clipped its border); only the table inside carries the floor, so the panel scrolls its own table. */
+.table-scroll + .table-scroll { margin-top: var(--space-3); }/* Below this width the pattern is declared to scroll, not squeeze: without a floor, narrow
    viewports shrink every column below its words' min-content and overflow-wrap:anywhere shreds
    them one syllable per line (Gate 8 MAJOR — approvals/audit/verification at 375). */
 .table-scroll table.grid { min-inline-size: 640px; }
