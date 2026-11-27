@@ -2,6 +2,12 @@
 
 All notable changes to this project, newest first. Entries are grouped by UTC date.
 
+## 2026-11-27
+
+### Redesign the console and practice app in an editorial paper style — 15:12 UTC
+**Summary:** Both screens now look like a clean printed page: warm off-white background, larger readable text and rounded black buttons, with the same status colours as before.
+**Details:** The operator console and the practice business app share one new look: paper-toned background, sentence-case headings, pill-shaped buttons, thin-line panels, and a soft fade when moving between pages (off if reduced motion is set). Status colours and the coloured edge on each task are kept. Tables now scroll inside their panel on phones instead of spilling out. Display-only: no new endpoints, database or deployment changes.
+
 ## 2026-11-16
 
 ### Modernize the operator console and practice app — 09:23 UTC

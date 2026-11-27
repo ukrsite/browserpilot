@@ -2,7 +2,7 @@
 
 ## Meta
 
-Feature counter: 2
+Feature counter: 3
 
 ## Prevention Rules
 
@@ -149,3 +149,13 @@ Feature counter: 2
 - Occurrences: 1 (features: ui-modernization)
 - Last confirmed at: 2
 - Retires at: 12
+
+### table-floor-belongs-on-the-table
+- Confidence: 0.3
+- Category: general
+- Pattern: frontend/src/app/globals.css
+- Rule: WHEN adding a min-inline-size floor for narrow viewports THEN put it on the table element, not the scroll wrapper or panel, and check every nested table (key/value, diff) at 375 — a floor on the panel spilled out of main and the next round's nested table inherited it
+- Trigger: Gate Auto-Fix (mistral-redesign Gate 8 MAJOR, three delta rounds)
+- Occurrences: 1 (features: mistral-redesign)
+- Last confirmed at: 3
+- Retires at: 13
