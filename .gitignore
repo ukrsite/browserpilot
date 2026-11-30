@@ -38,3 +38,11 @@ frontend/next-env.d.ts
 frontend/tsconfig.tsbuildinfo
 frontend/playwright-report/
 frontend/test-results/
+
+# Local tool/session output — never committed
+.playwright-mcp/
+test-results/
+.serena/
+backend/.claude/
+frontend/.claude/
+frontend/src/.claude/
