@@ -1,36 +1,49 @@
-// mistral-redesign Slice 6 — mock-app freeze guards ([TC-7.2], [TC-7.3], [TC-7.7]; QA §3.7).
-// Pure unit/static gates, no stack. The mock app may be restyled ONLY inside base.html's single
-// <style> block (lines 7-74 at base 726ed3f); everything else must stay byte-identical.
+// mistral-redesign Slice 6 — mock-app freeze guards ([TC-7.2], [TC-7.7]; QA §3.7), re-anchored by
+// ci-first-green Slice 3. Pure unit/static gates, no stack. The mock app may be restyled ONLY inside
+// base.html's single <style> block; everything else must stay byte-identical.
+//
+// Anchor: the committed manifest fixtures/mock_freeze_726ed3f.json (sha256 of every template with its
+// <style> block stripped, as of base 726ed3f), produced by tests/tools/gen_mock_freeze_manifest.mjs from
+// `git cat-file -p` of the base. The test itself runs no git and needs no history, so it works in a
+// depth-1 CI clone. TC-7.3 (the base-diff audits of file set, hunk range and untouched modules) was
+// retired by ci-first-green: it was a feature-scoped audit that cannot run without the base commit, the
+// same precedent as 914a31e.
 //
 // TC tag note (D-8): the coverage script reads the tag from the vitest junit testcase NAME via
-// `\[(TC-x.y)\]`. TC-7.2/7.3/7.7 appear bare in no other unit file; S6's consumed junit is filtered
+// `\[(TC-x.y)\]`. TC-7.2/7.7 appear bare in no other unit file; S6's consumed junit is filtered
 // to THIS file only (`vitest run tests/unit/mock_freeze_guards.test.ts --reporter=junit ...`).
 //
 // Red discipline: tests asserting that the restyle EXISTS fail at base; carry-forward / structural
 // guards are marked `// characterization:` and are legitimately green at base.
-import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 
 const ROOT = path.resolve(process.cwd(), "..");
-const BASE = "726ed3f";
+const MANIFEST_FILE = "mock_freeze_726ed3f.json";
 const TEMPLATES_REL = "mock_app/src/mock_app/ui/templates";
 const BASE_HTML_REL = `${TEMPLATES_REL}/base.html`;
-const STYLE_FIRST_LINE = 7; // `<style>` open tag at base
-const STYLE_LAST_LINE = 74; // `</style>` close tag at base
 
-function git(args: string[]): { status: number; stdout: string } {
-  const r = spawnSync("git", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  return { status: r.status ?? -1, stdout: r.stdout ?? "" };
+interface Manifest {
+  base: string;
+  generator: string;
+  templatesDir: string;
+  stripRegex: { source: string; flags: string };
+  baseStyleBlocks: number;
+  baseStyleBlockSha256: string;
+  templates: { path: string; strippedSha256: string }[];
 }
-function baseBlob(rel: string): string {
-  const r = git(["cat-file", "-p", `${BASE}:${rel}`]);
-  expect(r.status, `git cat-file -p ${BASE}:${rel}`).toBe(0);
-  return r.stdout;
-}
+
+const manifest: Manifest = JSON.parse(
+  fs.readFileSync(path.join(process.cwd(), "tests/unit/fixtures", MANIFEST_FILE), "utf8"),
+) as Manifest;
+
 function worktree(rel: string): string {
   return fs.readFileSync(path.join(ROOT, rel), "utf8");
+}
+function sha256(s: string): string {
+  return createHash("sha256").update(s, "utf8").digest("hex");
 }
 
 const STYLE_BLOCK_RE = /<style\b[^>]*>[\s\S]*?<\/style>/gi;
@@ -51,10 +64,25 @@ function markupDivergence(baseline: string, current: string): number {
   return n;
 }
 
-function baseTemplates(): string[] {
-  const r = git(["ls-tree", "-r", "--name-only", BASE, "--", TEMPLATES_REL]);
-  expect(r.status).toBe(0);
-  return r.stdout.split("\n").filter(Boolean);
+/** Pure freeze check: `listing` = templates dir listing (repo-relative paths), `read` = content reader. */
+function freezeViolations(m: Manifest, listing: string[], read: (rel: string) => string): string[] {
+  const out: string[] = [];
+  const want = new Set(m.templates.map((t) => t.path));
+  for (const rel of listing) if (!want.has(rel)) out.push(`extra template: ${rel}`);
+  for (const t of m.templates) {
+    if (!listing.includes(t.path)) {
+      out.push(`missing template: ${t.path}`);
+      continue;
+    }
+    if (sha256(stripStyle(read(t.path))) !== t.strippedSha256) out.push(`diverges from manifest: ${t.path}`);
+  }
+  return out;
+}
+function templatesListing(): string[] {
+  return fs
+    .readdirSync(path.join(ROOT, TEMPLATES_REL))
+    .map((f) => `${TEMPLATES_REL}/${f}`)
+    .sort();
 }
 
 // ── [TC-7.2] style-stripped byte identity ─────────────────────────────────────────────────────
@@ -62,32 +90,30 @@ function baseTemplates(): string[] {
 describe("[TC-7.2] style-stripped mock templates are byte-identical to the 726ed3f blobs", () => {
   test("[TC-7.2] baseline enumerates the 15 templates and base.html carries exactly one <style> block", () => {
     // characterization: structural precondition, true at base and must stay true.
-    const names = baseTemplates();
+    const names = manifest.templates.map((t) => t.path);
     expect(names.length).toBe(15);
     expect(names).toContain(BASE_HTML_REL);
-    expect(styleBlocks(baseBlob(BASE_HTML_REL)).length).toBe(1);
+    expect(manifest.baseStyleBlocks).toBe(1);
     expect(styleBlocks(worktree(BASE_HTML_REL)).length).toBe(1);
   });
 
   test("[TC-7.2] every template, style block stripped, is byte-identical to its baseline blob", () => {
     // characterization: green at base (nothing changed yet) and the guard that must stay green.
-    for (const rel of baseTemplates()) {
-      const idx = markupDivergence(baseBlob(rel), worktree(rel));
-      expect(idx, `${rel}: markup outside the <style> block diverges from ${BASE} at offset ${idx}`).toBe(-1);
+    for (const t of manifest.templates) {
+      expect(sha256(stripStyle(worktree(t.path))), `${t.path}: markup outside the <style> block diverges from the manifest`).toBe(
+        t.strippedSha256,
+      );
     }
   });
 
   test("[TC-7.2] no template was added or removed under the templates dir", () => {
     // characterization
-    const now = fs
-      .readdirSync(path.join(ROOT, TEMPLATES_REL))
-      .map((f) => `${TEMPLATES_REL}/${f}`)
-      .sort();
-    expect(now).toEqual(baseTemplates().sort());
+    expect(templatesListing()).toEqual(manifest.templates.map((t) => t.path).sort());
   });
 
   test("[TC-7.2] negative control: a planted DOM tweak outside the style block IS detected", () => {
-    const baseline = baseBlob(BASE_HTML_REL);
+    const baseline = worktree(BASE_HTML_REL);
+    // the worktree base.html stands in for the baseline; byte-identity to the manifest is asserted by the test above.
     const wrapped = baseline.replace("<body>", "<body><div class=\"planted-wrapper\">").replace("</body>", "</div></body>");
     expect(wrapped).not.toBe(baseline);
     expect(markupDivergence(baseline, wrapped), "wrapper div outside <style> must diverge").toBeGreaterThanOrEqual(0);
@@ -97,15 +123,39 @@ describe("[TC-7.2] style-stripped mock templates are byte-identical to the 726ed
     const attrTweak = baseline.replace("<html lang=\"en\">", "<html lang=\"en\" data-x=\"1\">");
     expect(markupDivergence(baseline, attrTweak), "attribute tweak must diverge").toBeGreaterThanOrEqual(0);
     // and the comparator is not trigger-happy: an edit INSIDE the style block is invisible to it.
-    const styleOnly = baseline.replace("--radius: 10px", "--radius: 999px");
+    const styleOnly = baseline.replace(/--radius:\s*[^;]+;/, "--radius: 999px;");
     expect(styleOnly).not.toBe(baseline);
     expect(markupDivergence(baseline, styleOnly), "style-only edit must NOT diverge").toBe(-1);
   });
 
+  test("[TC-7.2] the manifest strip regex is the one this test strips with", () => {
+    expect(STYLE_BLOCK_RE.source).toBe(manifest.stripRegex.source);
+    expect(STYLE_BLOCK_RE.flags).toBe(manifest.stripRegex.flags);
+  });
+
+  test("[TC-7.2] freezeViolations reports a mutated sha, a missing template and an extra template", () => {
+    // hermetic: synthetic templates, so this test never depends on the worktree state.
+    const files: Record<string, string> = {
+      "t/a.html": "<p>a</p><style>x{}</style>",
+      "t/b.html": "<p>b</p>",
+    };
+    const read = (rel: string) => files[rel]!;
+    const m: Manifest = {
+      ...manifest,
+      templates: Object.keys(files).map((p) => ({ path: p, strippedSha256: sha256(stripStyle(files[p]!)) })),
+    };
+    const listing = Object.keys(files);
+    expect(freezeViolations(m, listing, read)).toEqual([]);
+    expect(freezeViolations(m, listing, (rel) => (rel === "t/b.html" ? "<p>B</p>" : files[rel]!))).toEqual(["diverges from manifest: t/b.html"]);
+    expect(freezeViolations(m, ["t/b.html"], read)).toEqual(["missing template: t/a.html"]);
+    expect(freezeViolations(m, [...listing, "t/c.html"], read)).toEqual(["extra template: t/c.html"]);
+  });
+
   test("[TC-7.2] the restyle exists: base.html's style block differs from the 726ed3f block", () => {
-    const before = styleBlocks(baseBlob(BASE_HTML_REL))[0]!;
     const after = styleBlocks(worktree(BASE_HTML_REL))[0]!;
-    expect(after, "base.html <style> block is still the graphite-era / cool-grey baseline").not.toBe(before);
+    expect(sha256(after), "base.html <style> block is still the graphite-era / cool-grey baseline").not.toBe(
+      manifest.baseStyleBlockSha256,
+    );
   });
 
   test("[TC-7.2] the new ground is a warm paper: --bg is not the cool baseline #eef1f4 and is warm-hued and light", () => {
@@ -127,72 +177,6 @@ describe("[TC-7.2] style-stripped mock templates are byte-identical to the 726ed
       expect(Number(ok![1])).toBeGreaterThanOrEqual(0.9);
       expect(Number(ok![3])).toBeGreaterThanOrEqual(50);
       expect(Number(ok![3])).toBeLessThanOrEqual(110);
-    }
-  });
-});
-
-// ── [TC-7.3] file-set + hunk-range gate ────────────────────────────────────────────────────────
-
-/** Parse unified-0 hunk headers: returns old-side [start, end] and whether it is a pure insertion. */
-function hunks(diff: string): { start: number; end: number; insertion: boolean }[] {
-  const out: { start: number; end: number; insertion: boolean }[] = [];
-  for (const m of diff.matchAll(/^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/gm)) {
-    const a = Number(m[1]);
-    const b = m[2] === undefined ? 1 : Number(m[2]);
-    out.push(b === 0 ? { start: a, end: a, insertion: true } : { start: a, end: a + b - 1, insertion: false });
-  }
-  return out;
-}
-function isInsideStyleRange(h: { start: number; end: number; insertion: boolean }): boolean {
-  // a pure insertion "after old line a" lands inside the block when STYLE_FIRST <= a < STYLE_LAST
-  return h.insertion
-    ? h.start >= STYLE_FIRST_LINE && h.start < STYLE_LAST_LINE
-    : h.start >= STYLE_FIRST_LINE && h.end <= STYLE_LAST_LINE;
-}
-
-describe("[TC-7.3] mock-app diff is base.html's style block only", () => {
-  test("[TC-7.3] hunk parser self-check: in-range, out-of-range and insertion hunks classify correctly", () => {
-    const h = hunks("@@ -7,2 +7,3 @@\n@@ -80 +81 @@\n@@ -30,0 +31,4 @@\n@@ -74,0 +75 @@\n@@ -6 +6 @@\n");
-    expect(h.map(isInsideStyleRange)).toEqual([true, false, true, false, false]);
-  });
-
-  test("[TC-7.3] `git diff 726ed3f --name-only -- mock_app/` is exactly [base.html] (no new files either)", () => {
-    const tracked = git(["diff", BASE, "--name-only", "--", "mock_app/"]).stdout.split("\n").filter(Boolean);
-    const untracked = git(["ls-files", "--others", "--exclude-standard", "--", "mock_app/"])
-      .stdout.split("\n")
-      .filter(Boolean);
-    expect([...tracked, ...untracked].sort()).toEqual([BASE_HTML_REL]);
-  });
-
-  test("[TC-7.3] every base.html hunk lies inside lines 7-74 of the base, and at least one exists", () => {
-    const diff = git(["diff", BASE, "-U0", "--", BASE_HTML_REL]).stdout;
-    const hs = hunks(diff);
-    expect(hs.length, "no restyle hunk found in base.html").toBeGreaterThan(0);
-    for (const h of hs) {
-      expect(isInsideStyleRange(h), `hunk old-lines ${h.start}-${h.end} lies outside <style> lines 7-74`).toBe(true);
-    }
-  });
-
-  test("[TC-7.3] tests/mock_app/ has an empty diff against the base", () => {
-    // characterization: the governance suite files stay byte-unchanged.
-    expect(git(["diff", BASE, "--stat", "--", "tests/mock_app/"]).stdout.trim()).toBe("");
-    expect(git(["ls-files", "--others", "--exclude-standard", "--", "tests/mock_app/"]).stdout.trim()).toBe("");
-  });
-
-  test("[TC-7.3] router, verify and testing modules under mock_app/ have an empty diff (no route/mount added)", () => {
-    // characterization
-    for (const scope of [
-      "mock_app/src/mock_app/ui/app.py",
-      "mock_app/src/mock_app/ui/challenges.py",
-      "mock_app/src/mock_app/ui/customers.py",
-      "mock_app/src/mock_app/ui/decoys.py",
-      "mock_app/src/mock_app/ui/invoices.py",
-      "mock_app/src/mock_app/ui/jobs.py",
-      "mock_app/src/mock_app/verify/",
-      "mock_app/src/mock_app/testing/",
-      "mock_app/alembic/",
-    ]) {
-      expect(git(["diff", BASE, "--stat", "--", scope]).stdout.trim(), `${scope} must be unchanged`).toBe("");
     }
   });
 });

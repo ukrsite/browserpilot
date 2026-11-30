@@ -1,0 +1,73 @@
+{
+  "base": "726ed3f",
+  "generator": "frontend/tests/tools/gen_mock_freeze_manifest.mjs",
+  "templatesDir": "mock_app/src/mock_app/ui/templates",
+  "stripRegex": {
+    "source": "<style\\b[^>]*>[\\s\\S]*?<\\/style>",
+    "flags": "gi"
+  },
+  "baseStyleBlocks": 1,
+  "baseStyleBlockSha256": "7e3a08a593e1100455bb8b5d021f1d62a25a6c593c0933405ca0e148a536a726",
+  "templates": [
+    {
+      "path": "mock_app/src/mock_app/ui/templates/base.html",
+      "strippedSha256": "ed5f86651f417654dabb0e479b4af92f66f0e1272c9674ae4dbe55a4a8b9542e"
+    },
+    {
+      "path": "mock_app/src/mock_app/ui/templates/captcha.html",
+      "strippedSha256": "a28042d14919151da40c580c28222e91cbf1abc4b182c075bf036daca2711345"
+    },
+    {
+      "path": "mock_app/src/mock_app/ui/templates/customer_detail.html",
+      "strippedSha256": "011ebb50f9f31c683ad935c27a650eaa76bb51b14a9a08957f85c0ba21d76d75"
+    },
+    {
+      "path": "mock_app/src/mock_app/ui/templates/customer_new.html",
+      "strippedSha256": "b50937a79b53170b9402200ee0d245dc0dfb5bf47e49b9c5f20a94a190c0bad6"
+    },
+    {
+      "path": "mock_app/src/mock_app/ui/templates/customers.html",
+      "strippedSha256": "8b8749464dbeec7bd2a93a1d53894c2ef2b82c9fa046e910c1fb2920c0224f5c"
+    },
+    {
+      "path": "mock_app/src/mock_app/ui/templates/dashboard.html",
+      "strippedSha256": "156f49daa43d3b0830ee81ec6d4536ba8330d77486be952ccdf9c8f9cf6500ff"
+    },
+    {
+      "path": "mock_app/src/mock_app/ui/templates/denied.html",
+      "strippedSha256": "455c1155c521c0ff4874da318a8edf96def1f1ad7996a2fba7ecd882925159a0"
+    },
+    {
+      "path": "mock_app/src/mock_app/ui/templates/invoice_detail.html",
+      "strippedSha256": "59925471b23bc70ab23d4f6d263282dc68d0e85363a6dcac954ae17fb440858a"
+    },
+    {
+      "path": "mock_app/src/mock_app/ui/templates/invoice_new.html",
+      "strippedSha256": "6067c828377b1e84dd450655177a42cbf913bfb9f1cac8e210ebefbbef57c271"
+    },
+    {
+      "path": "mock_app/src/mock_app/ui/templates/invoices.html",
+      "strippedSha256": "bad7664d82be2733125fb9d9a28aa3c671bba4e52baa1b4c92480606443b5e48"
+    },
+    {
+      "path": "mock_app/src/mock_app/ui/templates/job_detail.html",
+      "strippedSha256": "6b38d2fb7d4639658b7cdc57932d68a638dc3a68669c4eae48da1cd7c601c7ca"
+    },
+    {
+      "path": "mock_app/src/mock_app/ui/templates/job_new.html",
+      "strippedSha256": "fbc91b46573d3dd884cc2652086eae6ec36a60c68f85772339506b5f7f546c79"
+    },
+    {
+      "path": "mock_app/src/mock_app/ui/templates/jobs.html",
+      "strippedSha256": "85af09ca8b402feace5ae1225c89cd5dea87512d67c93ec19d83308d7db62676"
+    },
+    {
+      "path": "mock_app/src/mock_app/ui/templates/login.html",
+      "strippedSha256": "16d9f3cdd91befc96b1a9c1ec7a61724fbd4fbff2ebdfe82b8fa30e2f4179a16"
+    },
+    {
+      "path": "mock_app/src/mock_app/ui/templates/mfa.html",
+      "strippedSha256": "6d24af13b6ad3625b9022c7ec470ee09dc1567be85fb10c884c8d8002524548b"
+    }
+  ]
+}
