@@ -2,12 +2,12 @@
 
 ## Meta
 
-Feature counter: 4
+Feature counter: 5
 
 ## Prevention Rules
 
 ### worktree-guard-rejects-chained-shell
-- Confidence: 0.7
+- Confidence: 0.65
 - Category: general
 - Pattern: *
 - Rule: WHEN a slice verification chain runs in a worktree THEN invoke each step as a separate command prefixed with COMPOSE_PROJECT_NAME (the isolation guard refuses trap-form/complex constructs) and `make down` explicitly last
@@ -168,3 +168,13 @@ Feature counter: 4
 - Occurrences: 1 (features: ci-reports-barriers-fix)
 - Last confirmed at: 1
 - Retires at: 11
+
+### verification-commands-assume-gnu-flags
+- Confidence: 0.3
+- Category: general
+- Pattern: scripts/*
+- Rule: WHEN writing shell verification commands for macOS THEN avoid GNU-only flags such as uniq -w and test every grep or git flag variant once before relying on its exit code
+- Trigger: Repeated Deviation Rule (ci-first-green: rule 1 fired 6 times across slices)
+- Occurrences: 1 (features: ci-first-green)
+- Last confirmed at: 4
+- Retires at: 14

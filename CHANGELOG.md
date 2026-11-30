@@ -2,6 +2,12 @@
 
 All notable changes to this project, newest first. Entries are grouped by UTC date.
 
+## 2026-11-30
+
+### First green CI run: repair what is repairable — 19:34 UTC
+**Summary:** Two broken automated checks (the dependency security scan and the UI test job) were repaired; three others stay red on purpose until a decision is made.
+**Details:** The security scan now runs and fails on any known vulnerability, with a built-in self-test. The UI test job installs Python/uv first and no longer depends on old git history; one-time audits of finished features were retired and the lasting guards re-anchored. T0 unit, T1 backend and npm audit remain red by design (diagnosed in the findings doc, decision pending). Repairs verified locally, not yet on a CI runner.
+
 ## 2026-11-27
 
 ### Redesign the console and practice app in an editorial paper style — 15:12 UTC
