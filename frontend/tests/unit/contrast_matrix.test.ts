@@ -8,7 +8,7 @@
 //   does not exist, so the matrix fails and --bg luminance is ~0.01.
 // TC-10.5: governance-drift check — single token source, the design.md supersession record, and
 //   the tone-landing completeness over format.ts.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -20,7 +20,6 @@ const ROOT = path.resolve(process.cwd(), "..");
 const TOKENS = path.join(FRONTEND, "src", "styles", "tokens.css");
 const TOOL = path.join(FRONTEND, "tests", "tools", "contrast_matrix.mjs");
 const DESIGN_MD = path.join(ROOT, ".claude", "rules", "design.md");
-const BASE = "726ed3f"; // feature base (pre-redesign HEAD) for the diff-scan legs
 
 type Pair = { id: string; pass: boolean; mechanism: string; threshold: number | null; ratio?: number };
 type Artifact = {
@@ -197,16 +196,44 @@ describe("[TC-10.5] governance drift: one token source, supersession record, ton
     expect(unknown, `map values not in the Tone union: [${unknown.join(", ")}]`).toEqual([]);
   });
 
-  test("no parallel CSS pipeline or second token surface is introduced by the diff", () => {
-    // characterization: the added-file scan is vacuously green at base (empty diff); it must stay
-    // green across the redesign — a tailwind/postcss/scss file or a second tokens.css is a gate fail.
-    const changed = execFileSync("git", ["diff", `${BASE}...HEAD`, "--name-status", "--", "frontend"], {
-      cwd: ROOT, encoding: "utf8",
-    });
-    const added = changed.split("\n").filter((l) => l.startsWith("A")).map((l) => l.split("\t").at(-1) ?? "");
-    const offenders = added.filter((f) =>
-      /tailwind\.config\.|postcss\.config\.|\.postcssrc|\.(scss|sass)$|^tokens.*\.css$/.test(path.basename(f)),
-    );
-    expect(offenders, `parallel CSS/token-surface files added by the redesign: [${offenders.join(", ")}]`).toEqual([]);
+  test("no parallel CSS pipeline or second token surface exists in the working tree", () => {
+    // ci-first-green re-anchor: scans tracked + untracked-not-ignored files under frontend/ instead
+    // of a diff against a feature-base commit (absent in a depth-1 CI clone). Fail-closed git call.
+    const offenders = parallelPipelineOffenders(worktreeFrontendPaths());
+    expect(offenders, `parallel CSS/token-surface files in the working tree: [${offenders.join(", ")}]`).toEqual([]);
+  });
+
+  test("(fixture) the pipeline classifier refuses planted configs", () => {
+    for (const planted of [
+      "frontend/postcss.config.mjs",
+      "frontend/tailwind.config.ts",
+      "frontend/src/styles/tokens.dark.css",
+      "frontend/src/app/x.scss",
+    ]) {
+      expect(parallelPipelineOffenders([planted]), planted).toEqual([planted]);
+    }
+    expect(parallelPipelineOffenders(["frontend/src/styles/tokens.css"])).toEqual([]);
   });
 });
+
+/** Tracked + untracked-not-ignored paths under frontend/. Fail-closed: non-zero git status or a
+ *  listing missing the known anchors throws. */
+function worktreeFrontendPaths(): string[] {
+  const r = spawnSync("git", ["ls-files", "-co", "--exclude-standard", "-z", "--", "frontend"], {
+    cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+  });
+  expect(r.status, `git ls-files failed (status ${r.status}): ${r.stderr}`).toBe(0);
+  const files = r.stdout.split("\0").filter((f) => f.length > 0);
+  expect(files, "listing must contain the tokens.css anchor").toContain("frontend/src/styles/tokens.css");
+  expect(files, "listing must contain the package.json anchor").toContain("frontend/package.json");
+  return files;
+}
+
+/** Pure: paths that form a parallel CSS pipeline or second token surface (exactly frontend/src/styles/tokens.css is allowed). */
+function parallelPipelineOffenders(paths: string[]): string[] {
+  return paths.filter(
+    (f) =>
+      f !== "frontend/src/styles/tokens.css" &&
+      /tailwind\.config\.|postcss\.config\.|\.postcssrc|\.(scss|sass)$|^tokens.*\.css$/.test(path.basename(f)),
+  );
+}

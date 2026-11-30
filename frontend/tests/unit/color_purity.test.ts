@@ -1,10 +1,13 @@
 // [TC-2.5] / [TC-2.6] — mistral-redesign S1 carriers (QA rows TC-2.5, TC-2.6; UC-2-EC1/EC2).
-// TC-2.5 state-color purity, build-time over `git diff 726ed3f`:
+// TC-2.5 state-color purity, build-time over the working tree (ci-first-green re-anchor: the
+//   former `git diff <feature base>` leg needed a base commit that a depth-1 CI clone lacks, so the
+//   literal scan now covers every line of every tracked-or-untracked-not-ignored file under
+//   frontend/src — a superset of the old added-lines scan, with no history dependency):
 //   (a) every state hue in tokens.css is declared in oklch and lands inside one of six declared
 //       hue bands (or is achromatic, for neutral), proven through the contrast tool's artifact
 //       `stats` (the tool is spawned as a CLI — no .mjs crosses the tsc boundary; allowJs:false);
 //   (b) the mistral brand orange-red band [10,70) belongs to the FAILURE hue only — as a token
-//       family it is --state-err*, and no added source line introduces an orange-red literal
+//       family it is --state-err*, and no source line in the working tree contains an orange-red literal
 //       (that leg parses literals with a local hex/rgb → oklch helper, identical math to the tool);
 //   (c) every --state-err usage site sits on a failure/error selector — coral never on non-failure UI.
 //   The hue BANDS are a test-side declaration: the plan names the hues (teal/amber/coral/azure/
@@ -14,7 +17,7 @@
 // TC-2.6 theme machinery: zero `prefers-color-scheme` / `data-theme` / dark selectors anywhere in
 //   served CSS or frontend source — paper is the ONLY theme (Decision 1). Green at base by
 //   construction: it is a non-regression guard, marked characterization below.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -24,7 +27,6 @@ const FRONTEND = path.resolve(process.cwd());
 const ROOT = path.resolve(FRONTEND, "..");
 const TOKENS = path.join(FRONTEND, "src", "styles", "tokens.css");
 const TOOL = path.join(FRONTEND, "tests", "tools", "contrast_matrix.mjs");
-const BASE = "726ed3f"; // feature base — everything red-at-base is measured against this diff
 
 // Declared hue bands (degrees). neutral is the achromatic family: chroma must stay <= 0.02.
 const BANDS: Record<"err" | "warn" | "ok" | "info" | "violet", readonly [number, number]> = {
@@ -54,7 +56,7 @@ function runRealTool(): Artifact {
   return JSON.parse(fs.readFileSync(outFile, "utf8")) as Artifact;
 }
 
-// Local oklch math (same constants as the tool): used ONLY for literal strings found in diff lines,
+// Local oklch math (same constants as the tool): used ONLY for literal strings found in scanned lines,
 // where no token exists to go through the artifact.
 function hexOrRgbTo255(text: string): number[] | null {
   const hex = /^#([0-9a-fA-F]{3,8})$/.exec(text.trim());
@@ -170,20 +172,16 @@ describe("[TC-2.5] state-color purity (diff-scoped, mechanical)", () => {
     }
     expect(offenders, `orange-red family values outside --state-err*:\n${offenders.join("\n")}`).toEqual([]);
 
-    // diff leg: no added line in frontend/src (or the frozen mock template — which the zero-edit
-    // rule forbids changing) introduces an orange-red literal. Guard leg: vacuously green at base
-    // (empty diff) — characterization by construction, must stay green across the redesign.
-    const diff = gitDiffLines();
-    const litHits: string[] = [];
-    for (const { file, line } of diff) {
-      for (const m of line.matchAll(/#[0-9a-fA-F]{3,8}\b|\brgba?\([^)]*\)/g)) {
-        const rgb = hexOrRgbTo255(m[0]);
-        if (!rgb) continue;
-        const { C, H } = colorStats(rgb);
-        if (C > CHROMATIC_FLOOR && H >= BANDS.err[0] && H < BANDS.err[1]) litHits.push(`${file}: ${m[0]}`);
-      }
-    }
-    expect(litHits, `brand-orange-red literals introduced by the diff: [${litHits.join(", ")}]`).toEqual([]);
+    // working-tree leg: no line of any file under frontend/src (tracked or untracked, not ignored)
+    // introduces an orange-red literal. The mock app's own <style> palette is governed by the
+    // mock-freeze guards, so it is outside this console-scope scan.
+    const litHits = orangeRedLiterals(worktreeLines());
+    expect(litHits, `brand-orange-red literals in the working tree: [${litHits.join(", ")}]`).toEqual([]);
+  });
+
+  test("(fixture) the literal scan is live", () => {
+    expect(orangeRedLiterals([{ file: "x.css", line: "color: #e8590c" }]).length).toBe(1);
+    expect(orangeRedLiterals([{ file: "x.css", line: "color: #0d9488" }])).toEqual([]);
   });
 
   test("(c) every --state-err usage sits on a failure/error selector", () => {
@@ -247,21 +245,40 @@ describe("[TC-2.6] paper-only theme: zero dark-mode machinery", () => {
 
 // Console scope only: the mock app is a separate synthetic target with its own warm palette in its
 // <style> block (mistral S6, TC-7.x freeze guards), so its literals are governed there, not here.
-function gitDiffLines(): { file: string; line: string }[] {
-  const out = execFileSync("git", ["diff", `${BASE}`, "--unified=0", "--", "frontend/src"], {
+/** Every line of every file under frontend/src that is tracked or untracked-and-not-ignored. Fail-closed:
+ *  a git failure (non-zero status) or an empty/anchorless listing throws instead of scanning nothing. */
+function worktreeLines(): { file: string; line: string }[] {
+  const r = spawnSync("git", ["ls-files", "-co", "--exclude-standard", "-z", "--", "frontend/src"], {
     cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
   });
+  expect(r.status, `git ls-files failed (status ${r.status}): ${r.stderr}`).toBe(0);
+  const files = r.stdout.split("\0").filter((f) => f.length > 0);
+  expect(files, "listing must contain the tokens.css anchor (an empty successful output cannot pass)").toContain(
+    "frontend/src/styles/tokens.css",
+  );
   const lines: { file: string; line: string }[] = [];
-  let file = "";
-  for (const l of out.split("\n")) {
-    const f = /^\+\+\+ b\/(.*)$/.exec(l);
-    if (f) {
-      file = f[1]!;
-      continue;
-    }
-    if (l.startsWith("+") && !l.startsWith("+++")) lines.push({ file, line: l.slice(1) });
+  for (const rel of files) {
+    const abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue; // listed but deleted in the worktree
+    const buf = fs.readFileSync(abs);
+    if (buf.includes(0)) continue; // binary
+    for (const line of buf.toString("utf8").split("\n")) lines.push({ file: rel, line });
   }
   return lines;
+}
+
+/** Pure: orange-red [10,70) hex/rgb literals found in the given lines, as "file: literal". */
+function orangeRedLiterals(lines: { file: string; line: string }[]): string[] {
+  const hits: string[] = [];
+  for (const { file, line } of lines) {
+    for (const m of line.matchAll(/#[0-9a-fA-F]{3,8}\b|\brgba?\([^)]*\)/g)) {
+      const rgb = hexOrRgbTo255(m[0]);
+      if (!rgb) continue;
+      const { C, H } = colorStats(rgb);
+      if (C > CHROMATIC_FLOOR && H >= BANDS.err[0] && H < BANDS.err[1]) hits.push(`${file}: ${m[0]}`);
+    }
+  }
+  return hits;
 }
 
 const FAILURE_VOCAB = /(err|error|fail|reject|invalid|mismatch|denied|danger)/i;
