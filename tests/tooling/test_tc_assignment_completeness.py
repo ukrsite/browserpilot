@@ -115,7 +115,8 @@ def report_sources() -> list[list[str]]:
 # the QA doc must land with an assignment-doc update in the same change, so pinning the count
 # here is the hair-trigger that forces that — bump it together with the QA §7 total.
 # 90→91: S8a amendment (2026-11-11) added TC-1.12 alongside the QA §7 bump, same commit.
-QA_TC_TOTAL = 91
+# 91→89: ci-first-green retired TC-1.6 and TC-10.4 (diff_guards.test.ts phantom pass); their QA rows stay as "TC-x.y (RETIRED)", which QA_ROW_RE does not count.
+QA_TC_TOTAL = 89
 
 
 def test_qa_inventory_wellformed() -> None:
