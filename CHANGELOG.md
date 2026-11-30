@@ -13,6 +13,11 @@ All notable changes to this project, newest first. Entries are grouped by UTC da
 ### Modernize the operator console and practice app — 09:23 UTC
 **Summary:** The screens people use every day — the task console and the practice business app — look clearer and work better on small screens, without changing anything they can do.
 **Details:** Console pages now handle slow or failed loads honestly: a loading placeholder, an empty list, and an error you can retry are three different looks. On phones the data tables scroll sideways instead of breaking every word in half. The approval queue, task trail, verification report, audit log, login and forms were refreshed to one design. The practice app got a visual restyle only — every button and field stays exactly where automation expects it. Display-only: no new endpoints, database, or deployment changes.
+## 2026-11-16
+
+### Fix CI report-saving failures on Linux runners — 12:50 UTC
+**Summary:** Late-night automated test runs no longer fail while saving their reports on the Linux test computers.
+**Details:** The test setup now creates a shared coordination folder itself before starting the test environment. Previously the Linux runners created that folder under the system administrator account, which locked the test run out of writing its report files — even though every test had actually passed. The problem only occurred on the CI computers, never on developers' machines. A small guard test was added so the ordering cannot silently break again. Technical details: one-line change to the developer/test stack command — display-only tooling, no product, endpoint, database or deployment changes.
 
 ## 2026-11-10
 
