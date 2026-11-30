@@ -302,5 +302,5 @@ All 12 primary flows, 11 alternative flows, 17 error flows and 22 edge cases of 
 ## 7. Case counts
 
 - **Total: 89 owned TCs (91 authored; TC-1.6, TC-10.4 retired by ci-first-green)** — UC-1: 11, UC-2: 8, UC-3: 8, UC-4: 12, UC-5: 5, UC-6: 8, UC-7: 6, UC-8: 3, UC-9: 6, UC-10: 10, UC-11: 5, UC-12: 7.
-- **By tier:** **T0: 4** (1.6, 10.2, 12.5, 12.6) · **T1: 80** · **T2: 6** (2.8, 10.3, 10.5, 10.7, 10.9, 12.4) · **T3: 1** (12.1).
+- **By tier:** **T0: 3** (10.2, 12.5, 12.6; 1.6 retired) · **T1: 79** (10.4 retired) · **T2: 6** (2.8, 10.3, 10.5, 10.7, 10.9, 12.4) · **T3: 1** (12.1).
 - **New-file tests:** 1 Python module (`tests/mock_app/test_frozen_dom_inventory.py` — TC-10.1/10.2), N vitest/Playwright files under `frontend/tests/` (TC-1.1–1.5, 1.9–1.12, 2.1/2.3/2.5/2.7/2.8, 3.1/3.5, 4.12, 5.1–5.4, 6.1/6.2/6.7, 7.1, 9.1–9.6, 10.4/10.6–10.11, 11.1–11.5, 12.1–12.7); the rest are suite-reference (zero-diff) cases resolved by TC-10.4's gate.
