@@ -172,4 +172,4 @@ The full rules are in `.claude/rules/security.md` and `.claude/rules/architectur
 
 ## License
 
-No license has been declared for this repository yet. Until one is added, all rights are reserved by the authors.
+Released under the [MIT License](LICENSE).
