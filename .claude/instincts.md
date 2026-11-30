@@ -2,8 +2,7 @@
 
 ## Meta
 
-Feature counter: 3
-Feature counter: 2
+Feature counter: 4
 
 ## Prevention Rules
 
