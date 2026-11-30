@@ -155,8 +155,28 @@ jobs:
         run: uv lock --check
       - name: uv sync --frozen (hash-verified installs only)
         run: uv sync --frozen
-      - name: pip-audit (fail on high severity)
-        run: uv run --with pip-audit pip-audit --strict --severity high
+      - name: Export the locked dependency set for pip-audit (hashed pins, workspace members excluded)
+        run: |
+          uv export --frozen --no-emit-workspace --all-groups -o "$RUNNER_TEMP/audit-req.txt" > /dev/null
+          pins="$(grep -cE '^[A-Za-z0-9_.-]+==' "$RUNNER_TEMP/audit-req.txt")"
+          if [ "$pins" -lt 50 ]; then echo "::error::exported requirement set has only $pins pins, refusing to audit a truncated set"; exit 1; fi
+          echo "exported $pins pinned requirements"
+      - name: pip-audit gate — any known vulnerability fails (stricter than the former high-only filter; pip-audit 2.10.1 has no severity data)
+        # Fail closed: the installed pip-audit exposes no severity for any advisory, so every finding counts as unknown severity and fails the job.
+        # Future exceptions go only through pip-audit's ignore option, each with a comment that names the advisory and justifies it.
+        run: uv run --frozen pip-audit --strict --disable-pip --require-hashes --progress-spinner off --requirement "$RUNNER_TEMP/audit-req.txt"
+      - name: pip-audit self-test — seeded requests==2.19.1 must report PYSEC-2018-28 with exit 1
+        run: |
+          seed="$RUNNER_TEMP/audit-seed.txt"
+          printf 'requests==2.19.1 --hash=sha256:%064d\n' 0 > "$seed"
+          set +e
+          out="$(uv run --frozen pip-audit --strict --disable-pip --require-hashes --progress-spinner off --requirement "$seed" 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$out"
+          if [ "$status" -ne 1 ]; then echo "::error::pip-audit self-test expected exit 1, got $status"; exit 1; fi
+          if ! printf '%s\n' "$out" | grep -q 'PYSEC-2018-28'; then echo "::error::pip-audit self-test output lacks PYSEC-2018-28"; exit 1; fi
+          echo "pip-audit self-test correctly reports the seeded advisory"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
