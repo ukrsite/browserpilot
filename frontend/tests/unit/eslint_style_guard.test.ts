@@ -2,10 +2,13 @@
 // (QA §3.12, UC-12-E1): ESLint must refuse a JSX `style` attribute via the NEW no-restricted-syntax
 // selector in frontend/eslint.config.mjs. The fixture is linted with ignore:false because it is
 // excluded from the product walk on purpose; the product source walk must pass the same gate; and
-// the EXISTING guard test/fixture files must be byte-identical to base 58e14d6 (NFR-24 — mirror,
-// never modify).
+// the EXISTING guard test/fixture files must stay byte-identical to the 58e14d6 blobs (NFR-24 —
+// mirror, never modify). ci-first-green: the check no longer shells out to git (the base commit is
+// absent from depth-1 CI clones); it compares sha256 values pinned inline, taken at authoring from
+// `git cat-file -p 58e14d6:<path> | shasum -a 256` and equal to the working-tree files. 58e14d6
+// appears below only as provenance text, never as git input.
 import { ESLint } from "eslint";
-import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
@@ -13,12 +16,20 @@ import { describe, expect, test } from "vitest";
 // vitest runs with the frontend package as cwd (`npm --prefix frontend run test`)
 const FRONTEND = path.resolve(process.cwd());
 const ROOT = path.resolve(FRONTEND, "..");
-const BASE = "58e14d6";
 
-function baseBlob(ref: string): string {
-  const r = spawnSync("git", ["show", `${BASE}:${ref}`], { cwd: ROOT, encoding: "utf8" });
-  expect(r.status, `git show ${BASE}:${ref} failed: ${r.stderr}`).toBe(0);
-  return r.stdout;
+// Provenance: sha256 of the blobs at 58e14d6 (verified equal to the working-tree files at authoring).
+const PINNED_SHA256: Record<string, string> = {
+  "frontend/tests/unit/eslint_guard.test.ts": "0c055a17577844c39a1d7a9e42cf005c3008a2a65a35339e4e4b20da74bd47ff",
+  "frontend/tests/unit/fixtures/DangerousFixture.tsx": "cdce2082edf25981cefb013da4880f15331061ef176592ad5c4f804b4195e5f8",
+};
+
+const sha256 = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
+
+/** Paths whose raw-byte sha256 (as returned by `read`) differs from the pinned value. */
+function pinMismatches(read: (rel: string) => Buffer): string[] {
+  return Object.entries(PINNED_SHA256)
+    .filter(([rel, want]) => sha256(read(rel)) !== want)
+    .map(([rel]) => rel);
 }
 
 describe("[TC-12.6] JSX style attribute is lint-refused", () => {
@@ -42,10 +53,22 @@ describe("[TC-12.6] JSX style attribute is lint-refused", () => {
     expect(hits.map((m) => m.message)).toEqual([]);
   });
 
-  test("the existing guard test and fixture files are byte-identical to the base (mirror, never modify)", () => {
-    for (const rel of ["frontend/tests/unit/eslint_guard.test.ts", "frontend/tests/unit/fixtures/DangerousFixture.tsx"]) {
-      const onDisk = fs.readFileSync(path.join(ROOT, rel), "utf8");
-      expect(onDisk, `${rel} diverges from ${BASE} — the existing guard must stay untouched`).toBe(baseBlob(rel));
+  test("the existing guard test and fixture files match the sha256 pinned from the 58e14d6 blobs (mirror, never modify)", () => {
+    const mismatched = pinMismatches((rel) => fs.readFileSync(path.join(ROOT, rel)));
+    expect(mismatched, "the existing guard must stay untouched; diverging files").toEqual([]);
+  });
+
+  test("(fixture) the pin is live: a one-byte tamper of either file is detected", () => {
+    // Independent of the pin-match test: whatever the disk state, appending a byte must add the
+    // tampered path to the mismatch set (so a pre-tampered file cannot make this test co-fail).
+    const onDisk = (rel: string): Buffer => fs.readFileSync(path.join(ROOT, rel));
+    const baseline = pinMismatches(onDisk);
+    for (const target of Object.keys(PINNED_SHA256)) {
+      const tampered = pinMismatches((rel) =>
+        rel === target ? Buffer.concat([onDisk(rel), Buffer.from([0x20])]) : onDisk(rel),
+      );
+      expect(tampered).toContain(target);
+      expect(new Set(tampered)).toEqual(new Set([...baseline, target]));
     }
   });
 });
